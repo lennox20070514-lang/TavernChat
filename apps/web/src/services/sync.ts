@@ -53,6 +53,20 @@ export function recordSyncDeletion(ids: string | string[]): void {
   writeSyncDeletedIds(map)
 }
 
+export function clearSyncDeletion(ids: string | string[]): void {
+  const list = Array.isArray(ids) ? ids : [ids]
+  if (list.length === 0) return
+  const map = readSyncDeletedIds()
+  let changed = false
+  for (const id of list) {
+    if (id && Object.prototype.hasOwnProperty.call(map, id)) {
+      delete map[id]
+      changed = true
+    }
+  }
+  if (changed) writeSyncDeletedIds(map)
+}
+
 export async function buildLocalSyncSnapshot(): Promise<TavernSyncSnapshot> {
   const [components, sessions, messages] = await Promise.all([
     storage.listComponents(),

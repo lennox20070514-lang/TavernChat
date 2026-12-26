@@ -1,0 +1,946 @@
+.panel {
+  position: relative;
+  padding: 22px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.panelAuth {
+  padding: 34px 28px 26px;
+}
+
+.ambientGlow {
+  position: absolute;
+  top: -78px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 280px;
+  height: 140px;
+  background: radial-gradient(ellipse at center, var(--accent-soft) 0%, transparent 72%);
+  pointer-events: none;
+  opacity: 0.78;
+}
+
+.signedInTitle {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin-bottom: -2px;
+}
+
+.promptBanner {
+  position: relative;
+  z-index: 1;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.promptIcon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.errorBox {
+  position: relative;
+  z-index: 1;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.errorAction {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--danger);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.noticeBox {
+  position: relative;
+  z-index: 1;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* 居中极简登录头部 + 视图切换微动效 */
+.authForm {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: viewSwap 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes viewSwap {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .authForm {
+    animation: none;
+  }
+}
+
+.heroHead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+}
+
+/* TavernChat 专属「T」品牌图标（与侧栏 brandMark 一脉相承） */
+.brandMark {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--text-primary);
+  color: var(--bg-base);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  margin-bottom: 4px;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.heroTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  color: var(--text-primary);
+}
+
+.heroSub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.sectionHeading {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.authSub {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+/* 内嵌式现代输入槽 */
+.fieldStack {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.fieldShell,
+.fieldShellCompact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 13px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  padding: 0 7px 0 14px;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.fieldShell {
+  height: 46px;
+}
+
+.fieldShellCompact {
+  height: 42px;
+  border-radius: 11px;
+}
+
+:global(:root[data-theme='dark']) .fieldShell,
+:global(:root[data-theme='dark']) .fieldShellCompact {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.fieldShell:hover,
+.fieldShellCompact:hover {
+  border-color: var(--border-default);
+}
+
+:global(:root[data-theme='dark']) .fieldShell:hover,
+:global(:root[data-theme='dark']) .fieldShellCompact:hover {
+  border-color: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.fieldShell:focus-within,
+.fieldShellCompact:focus-within {
+  border-color: var(--accent);
+  background: var(--bg-base);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+:global(:root[data-theme='dark']) .fieldShell:focus-within,
+:global(:root[data-theme='dark']) .fieldShellCompact:focus-within {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.fieldIcon {
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 0.18s ease;
+}
+
+.fieldShell:focus-within .fieldIcon,
+.fieldShellCompact:focus-within .fieldIcon {
+  color: var(--accent);
+}
+
+.fieldInput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  padding: 0 4px 0 0;
+}
+
+.fieldInput::placeholder {
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+}
+
+.fieldInput:-webkit-autofill,
+.fieldInput:-webkit-autofill:hover,
+.fieldInput:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-primary);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+.inputOtp {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  font-weight: 550;
+}
+
+.inputOtp::placeholder {
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.otpSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.otpHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding-left: 2px;
+}
+
+.otpContainer {
+  width: 100%;
+}
+
+.otpSlots {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.otpSlot {
+  position: relative;
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.otpSlotFilled {
+  background: var(--bg-base);
+  border-color: var(--border-strong);
+}
+
+.otpSlotActive {
+  border-color: var(--accent);
+  background: var(--bg-base);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.otpCaret {
+  width: 1.5px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--accent);
+  animation: otpBlink 1s step-end infinite;
+}
+
+@keyframes otpBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.inputMono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  font-size: 13px;
+}
+
+.inputMono::placeholder {
+  font-family: var(--font-sans);
+  letter-spacing: normal;
+}
+
+/* 输入框内嵌按钮与显隐图标 */
+.embeddedBtn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+}
+
+:global(:root[data-theme='dark']) .embeddedBtn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.embeddedBtn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-default);
+}
+
+.embeddedBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.embeddedBtn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.embeddedBtnSolid {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--bg-base);
+  font-weight: 600;
+}
+
+:global(:root[data-theme='dark']) .embeddedBtnSolid {
+  background: var(--text-primary);
+  color: var(--bg-base);
+}
+
+.embeddedBtnSolid:hover:not(:disabled) {
+  background: var(--text-primary);
+  opacity: 0.88;
+}
+
+.eyeBtn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.eyeBtn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* 主提交按钮 */
+.submitBtn {
+  width: 100%;
+  height: 45px;
+  margin-top: 4px;
+  border-radius: 13px;
+  border: none;
+  background: var(--text-primary);
+  color: var(--bg-base);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: opacity 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+.submitBtn:hover:not(:disabled) {
+  opacity: 0.9;
+  transform: translateY(-0.5px);
+}
+
+.submitBtn:active:not(:disabled) {
+  transform: scale(0.988);
+}
+
+.submitBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  box-shadow: none;
+}
+
+/* 经典左右小字引导：没有账号？立即注册 | 忘记密码？ */
+.authSplitLinks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+  font-size: 12.5px;
+}
+
+.authFootRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+  font-size: 12.5px;
+}
+
+.linkMuted {
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.accentLink {
+  border: none;
+  background: transparent;
+  padding: 2px 3px;
+  border-radius: 6px;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.accentLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.subtleLink {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.subtleLink:hover {
+  color: var(--text-primary);
+}
+
+.skipRow {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: center;
+}
+
+.skipBtn {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.skipBtn:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.btnGhost {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.btnGhost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.btnGhost:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btnDangerGhost {
+  color: var(--danger);
+}
+
+.btnDangerGhost:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.devCodeBar {
+  padding: 7px 10px 7px 13px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 已登录个人资料卡 */
+.profileCard {
+  padding: 14px 16px;
+  border-radius: 15px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.profileLeft {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  flex: 1;
+}
+
+.avatarBtn {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--accent-soft);
+  color: var(--accent);
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 700;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.avatarBtn:hover {
+  transform: scale(1.03);
+  border-color: var(--accent);
+}
+
+.avatarImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatarOverlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.52);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.avatarBtn:hover .avatarOverlay {
+  opacity: 1;
+}
+
+.profileMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nickname {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inlineEditBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.inlineEditBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.nicknameEditRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nicknameInput {
+  height: 30px;
+  min-width: 0;
+  flex: 1;
+  max-width: 170px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.emailSub {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tierPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.tierPro {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.tierFree {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+/* 密码管理卡片 */
+.securityBox {
+  padding: 10px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.securityRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pwState {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pwStateSet {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.pwForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 兑换码 & 设备区 */
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.blockHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blockTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.portalLink {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+}
+
+.portalLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.deviceList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deviceItem {
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.deviceInfo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.deviceName {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.currentTag {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.footerBar {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* required 模式全屏门禁页 */
+.gateBackdrop {
+  min-height: 100dvh;
+  width: 100%;
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+  box-sizing: border-box;
+}
+
+.gateCard {
+  width: 100%;
+  max-width: 412px;
+  border-radius: 22px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.gateFooter {
+  padding: 0 24px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+@media (max-width: 520px) {
+  .panel {
+    padding: 20px 18px 22px;
+  }
+
+  .panelAuth {
+    padding: 28px 20px 22px;
+  }
+}

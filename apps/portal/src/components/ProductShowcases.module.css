@@ -1,0 +1,384 @@
+.stage {
+  border-radius: 16px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.stageTopBar {
+  height: 34px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stageDots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.stageDots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  opacity: 0.7;
+}
+
+.stageLabel {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+}
+
+.stageBadge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.chatPreviewBody {
+  padding: 14px 15px 12px;
+}
+
+.chatMsgRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.charAvatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+  color: #f8fafc;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chatMsgContent {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.chatSpeaker {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.chatText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--ink-secondary);
+  min-height: 44px;
+  animation: textFade 0.22s ease;
+}
+
+@keyframes textFade {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.swipeBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.swipeBtn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, transform 0.12s;
+}
+
+.swipeBtn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.swipeBtn:active {
+  transform: scale(0.92);
+}
+
+.swipeIndex {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  min-width: 30px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.swipeHint {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.stageMountStrip {
+  padding: 9px 14px;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mountChip {
+  font-size: 11px;
+  font-weight: 550;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.mountChar {
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
+.mountWorld {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.mountRule {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+}
+
+/* LLM Studio & KeyboardMaster 精巧交互舞台 */
+.stageCompact {
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.endpointRow {
+  height: 34px;
+  padding: 0 6px 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.liveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--emerald);
+  box-shadow: 0 0 0 3px var(--emerald-soft);
+  flex-shrink: 0;
+}
+
+.endpointUrl {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copyChip {
+  height: 24px;
+  padding-inline: 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.12s;
+}
+
+.copyChip:hover {
+  border-color: var(--border-default);
+  color: var(--ink-primary);
+}
+
+.copyChip:active {
+  transform: scale(0.95);
+}
+
+.copyChipDone {
+  border-color: transparent;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.modalityGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.modalityCell {
+  padding: 7px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.modalityName {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.modalityEngine {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-tertiary);
+}
+
+/* KeyboardMaster 交互式微型机械键盘热力图 */
+.kbTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kbStat {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kbStat strong {
+  font-family: var(--font-mono);
+  color: var(--ink-primary);
+}
+
+.kbHint {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.kbPlate {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kbRow {
+  display: flex;
+  gap: 4px;
+}
+
+.keycap {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1.5px 0 var(--border-default);
+  transition: transform 0.08s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.08s ease;
+}
+
+.keycapWide {
+  flex: 1.5;
+}
+
+.keycapSpace {
+  flex: 1;
+  max-width: 62%;
+  margin-inline: auto;
+  letter-spacing: 0.04em;
+}
+
+.heat_1 {
+  background: var(--bg-elevated);
+}
+
+.heat_2 {
+  background: color-mix(in srgb, var(--brand) 10%, var(--bg-elevated));
+  color: var(--ink-primary);
+}
+
+.heat_3 {
+  background: color-mix(in srgb, var(--brand) 22%, var(--bg-elevated));
+  color: var(--brand-ink);
+}
+
+.heat_4 {
+  background: color-mix(in srgb, var(--brand) 36%, var(--bg-elevated));
+  color: var(--brand-ink);
+  border-color: color-mix(in srgb, var(--brand) 32%, transparent);
+}
+
+.keycap:hover {
+  border-color: var(--brand);
+}
+
+.keycapActive,
+.keycap:active {
+  transform: translateY(1.5px) scale(0.96);
+  background: var(--brand);
+  color: #ffffff;
+  border-color: var(--brand);
+  box-shadow: none;
+}

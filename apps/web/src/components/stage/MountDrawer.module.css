@@ -8,10 +8,11 @@
   visibility: hidden;
   flex-shrink: 0;
   transition:
-    width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.2s ease,
+    width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
     border-color 0.22s ease,
-    visibility 0s linear 0.28s;
+    visibility 0s linear 0.3s;
+  will-change: width, opacity;
 }
 
 .panelOpen {
@@ -20,8 +21,8 @@
   opacity: 1;
   visibility: visible;
   transition:
-    width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.2s ease,
+    width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
     border-color 0.22s ease,
     visibility 0s;
 }
@@ -32,22 +33,29 @@
   height: 100%;
   display: flex;
   flex-direction: column;
+  transform: translateX(16px);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.panelOpen .panelInner {
+  transform: translateX(0);
 }
 
 .mobileBackdrop {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(15, 23, 42, 0.36);
-  backdrop-filter: blur(2px);
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(6px);
   display: flex;
   justify-content: flex-end;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity 0.24s ease,
-    visibility 0s linear 0.3s;
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0.32s;
 }
 
 .mobileBackdropOpen {
@@ -55,7 +63,7 @@
   visibility: visible;
   pointer-events: auto;
   transition:
-    opacity 0.24s ease,
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
     visibility 0s;
 }
 
@@ -69,7 +77,7 @@
   box-shadow: var(--shadow-lg);
   padding: var(--sat) var(--sar) var(--sab) 0;
   transform: translateX(102%);
-  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
@@ -790,6 +798,41 @@
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+.dragHandle {
+  width: 18px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.dragHandle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.dragHandle:active {
+  cursor: grabbing;
+}
+
+.rosterItemDragging {
+  opacity: 0.92;
+  box-shadow: var(--shadow-md);
+  border-color: var(--accent) !important;
+  z-index: 10;
 }
 
 .advancedBtn {

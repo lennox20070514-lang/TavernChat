@@ -9,13 +9,26 @@ import {
   isIosTipDismissed,
   recordLastBackupTime,
 } from '../../app/pwaInstall.ts'
-import { fetchProviderModels } from '../../services/llm/client.ts'
+import { fetchProviderModels, testProviderConnection } from '../../services/llm/client.ts'
+import { useAccountStore } from '../../services/account.ts'
+import { requireProFeature } from '../../services/entitlements.ts'
+import {
+  inspectLocalStorageHealth,
+  requestPersistentStorage,
+  storage,
+  type LocalStorageHealth,
+} from '../../services/storage/indexedDbAdapter.ts'
 import {
   getActiveProvider,
   PROVIDER_TEMPLATES,
+  STUDIO_PALETTES,
   useSettings,
   type ProviderConfig,
   type ProviderFormat,
+  type ReadingFontFamily,
+  type ReadingFontSize,
+  type SendKeyMode,
+  type StudioPalette,
   type ThemeMode,
 } from '../../services/settings.ts'
 import { useAppStore } from '../../services/store.ts'
@@ -34,8 +47,9 @@ import {
   IconPlus,
   IconRefresh,
   IconTrash,
-  IconUpload,
 } from '../base/icons.tsx'
+import { confirmDialog } from '../base/ConfirmDialog.tsx'
+import { LocalCardDropzone } from '../base/LocalCardDropzone.tsx'
 import { Modal } from '../base/Modal.tsx'
 import styles from './SettingsModal.module.css'
 
@@ -49,54 +63,36 @@ type PillMenuState = {
 
 const CONTEXT_TIERS = [
   { tokens: 8192, label: '紧凑', approx: '约 1 万字' },
-  { tokens: 32768, label: '标准（推荐）', approx: '约 4 万字' },
+  { tokens: 32768, label: '标准', approx: '约 4 万字' },
   { tokens: 65536, label: '长篇', approx: '约 8 万字' },
   { tokens: 131072, label: '超长', approx: '约 16 万字' },
 ] as const
 
 const REPLY_TIERS = [
   { tokens: 1024, label: '简短', approx: '约 1300 字' },
-  { tokens: 2048, label: '适中（推荐）', approx: '约 2600 字' },
+  { tokens: 2048, label: '适中', approx: '约 2600 字' },
   { tokens: 4096, label: '详尽', approx: '约 5200 字' },
   { tokens: 8192, label: '长文', approx: '约 1 万字' },
 ] as const
 
 function formatApproxChineseChars(tokens: number): string {
   const chars = Math.round(tokens * 1.25)
-  if (chars >= 10000) return `约 ${(chars / 10000).toFixed(1).replace(/\.0$/, '')} 万字`
-  return `约 ${chars} 字`
+  if (chars >= 10000) return `≈ ${(chars / 10000).toFixed(1).replace(/\.0$/, '')} 万字`
+  return `≈ ${chars} 字`
 }
 
-function getKeyGuide(provider: ProviderConfig): { hint: string; linkUrl?: string; linkText?: string } {
+function getKeyPortalLink(provider: ProviderConfig): { url: string; label: string } | null {
   const url = provider.baseUrl.toLowerCase()
   if (url.includes('deepseek.com')) {
-    return {
-      hint: '推荐使用 DeepSeek 官方 Key，仅保存在你的本机。',
-      linkUrl: 'https://platform.deepseek.com/api_keys',
-      linkText: '前往申请 Key →',
-    }
+    return { url: 'https://platform.deepseek.com/api_keys', label: '获取 Key ↗' }
   }
   if (url.includes('siliconflow.cn')) {
-    return {
-      hint: '支持国内直连低延迟，Key 仅保存在你的本机。',
-      linkUrl: 'https://cloud.siliconflow.cn/account/ak',
-      linkText: '前往获取 Key →',
-    }
+    return { url: 'https://cloud.siliconflow.cn/account/ak', label: '获取 Key ↗' }
   }
   if (url.includes('openrouter.ai')) {
-    return {
-      hint: '聚合多家大模型，Key 仅保存在你的本机。',
-      linkUrl: 'https://openrouter.ai/keys',
-      linkText: '前往获取 Key →',
-    }
+    return { url: 'https://openrouter.ai/keys', label: '获取 Key ↗' }
   }
-  if (provider.format === 'ollama') {
-    return { hint: '本地模型服务一般无需填写 API Key。' }
-  }
-  if (provider.isRelay || provider.id.startsWith('prov_relay')) {
-    return { hint: '填写中转站后台签发的令牌 Key（通常以 sk- 开头），仅保存在本机。' }
-  }
-  return { hint: '需在对应服务商后台创建 API Key，仅保存在本机。' }
+  return null
 }
 
 function maskApiKey(key: string): string {
@@ -105,19 +101,41 @@ function maskApiKey(key: string): string {
   return `${trimmed.slice(0, 4)}••••••••${trimmed.slice(-4)}`
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
 export const SettingsModal = () => {
   const open = useAppStore((s) => s.settingsOpen)
+  const settingsInitialTab = useAppStore((s) => s.settingsInitialTab)
   const setOpen = useAppStore((s) => s.setSettingsOpen)
-  const importFiles = useAppStore((s) => s.importFiles)
   const exportFullBackupJson = useAppStore((s) => s.exportFullBackupJson)
   const clearAllLocalData = useAppStore((s) => s.clearAllLocalData)
   const showToast = useAppStore((s) => s.showToast)
+  const sessionsCount = useAppStore((s) => s.sessions.length)
+  const componentsCount = useAppStore((s) => s.components.length)
 
   const settings = useSettings()
   const active = getActiveProvider(settings)
+  const accountUser = useAccountStore((s) => s.user)
+  const isPro = useAccountStore((s) => s.isPro)
+  const openAccountModal = useAccountStore((s) => s.openAccountModal)
 
   const [tab, setTab] = useState<SettingsTab>('service')
   const [fetchingModels, setFetchingModels] = useState(false)
+  const [testingConn, setTestingConn] = useState(false)
+  const [connStatus, setConnStatus] = useState<{
+    ok: boolean
+    latencyMs?: number
+    modelCount?: number
+    error?: string
+  } | null>(null)
+  const [storageHealth, setStorageHealth] = useState<LocalStorageHealth | null>(null)
+  const [totalMessagesCount, setTotalMessagesCount] = useState<number | null>(null)
+  const [requestingPersist, setRequestingPersist] = useState(false)
   const [addingServiceOpen, setAddingServiceOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [customModelOpen, setCustomModelOpen] = useState(false)
@@ -137,7 +155,6 @@ export const SettingsModal = () => {
   const updateError = useUpdaterStore((s) => s.lastError)
   const openUpdatePrompt = useUpdaterStore((s) => s.openPrompt)
   const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates)
-  const fileRef = useRef<HTMLInputElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const longPressTimerRef = useRef<number | null>(null)
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null)
@@ -147,13 +164,32 @@ export const SettingsModal = () => {
     setKeyDraft(active.apiKey)
     setEditingKey(!active.apiKey.trim())
     setCustomModelOpen(false)
-  }, [active.id, active.apiKey])
+    setConnStatus(null)
+  }, [active.id, active.apiKey, active.baseUrl, active.format])
 
   useEffect(() => {
-    if (!open) {
+    if (!open || tab !== 'data') return
+    let cancelled = false
+    void Promise.all([
+      inspectLocalStorageHealth(),
+      storage.listAllMessages().then((list) => list.length).catch(() => null),
+    ]).then(([health, msgCount]) => {
+      if (cancelled) return
+      setStorageHealth(health)
+      setTotalMessagesCount(msgCount)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, tab, sessionsCount, componentsCount])
+
+  useEffect(() => {
+    if (open) {
+      setTab(settingsInitialTab)
+    } else {
       setPillMenu(null)
     }
-  }, [open])
+  }, [open, settingsInitialTab])
 
   useEffect(() => {
     if (!pillMenu) return
@@ -189,11 +225,20 @@ export const SettingsModal = () => {
     setPillMenu({ provider, x, y })
   }
 
-  const handleDeleteProvider = (provider: ProviderConfig) => {
+  const handleDeleteProvider = async (provider: ProviderConfig) => {
     if (settings.providers.length <= 1) {
       showToast('至少保留一个模型服务配置', 'info')
       return
     }
+    const ok = await confirmDialog({
+      title: `删除模型服务「${provider.name}」？`,
+      description: provider.apiKey.trim()
+        ? '此服务的接口地址与本机保存的 API Key 将一并移除。'
+        : '将移除该模型服务配置，后续可随时从模板重新添加。',
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    })
+    if (!ok) return
     settings.deleteProvider(provider.id)
     setPillMenu(null)
     showToast(`已删除「${provider.name}」`, 'success')
@@ -218,9 +263,7 @@ export const SettingsModal = () => {
       window.location.reload()
     }
   }
-  const needsBackupReminder =
-    lastBackupAt === null || Date.now() - lastBackupAt > 7 * 24 * 60 * 60 * 1000
-  const keyGuide = getKeyGuide(active)
+  const keyPortal = getKeyPortalLink(active)
   const showRelayUrlUpfront = Boolean(
     active.isRelay ||
       active.format === 'ollama' ||
@@ -297,12 +340,62 @@ export const SettingsModal = () => {
       }
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
-      const message = /401|authentication|api key/i.test(raw)
-        ? 'API Key 无效或未填写，请检查后重试'
-        : raw
-      showToast(`刷新模型失败：${message}`, 'error')
+      showToast(`刷新模型失败：${raw}`, 'error')
     } finally {
       setFetchingModels(false)
+    }
+  }
+
+  const handleTestConnection = async () => {
+    const candidateKey = editingKey ? keyDraft.trim() : active.apiKey.trim()
+    const targetProvider =
+      candidateKey !== active.apiKey ? { ...active, apiKey: candidateKey } : active
+    if (targetProvider.format !== 'ollama' && !targetProvider.apiKey.trim()) {
+      showToast('请先填写 API Key 再测试连接', 'info')
+      return
+    }
+    if (candidateKey !== active.apiKey) {
+      updateActive({ apiKey: candidateKey })
+      setEditingKey(false)
+    }
+    setTestingConn(true)
+    setConnStatus(null)
+    try {
+      const { latencyMs, models } = await testProviderConnection(
+        targetProvider,
+        settings.customGatewayOrigin
+      )
+      if (models.length > 0) {
+        updateActive({
+          apiKey: targetProvider.apiKey,
+          models,
+          model: models.includes(targetProvider.model) ? targetProvider.model : models[0]!,
+        })
+      }
+      setConnStatus({ ok: true, latencyMs, modelCount: models.length })
+      showToast(`连接正常 · ${latencyMs} ms`, 'success')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setConnStatus({ ok: false, error: msg })
+      showToast(`连接失败：${msg}`, 'error')
+    } finally {
+      setTestingConn(false)
+    }
+  }
+
+  const handleRequestPersist = async () => {
+    setRequestingPersist(true)
+    try {
+      const granted = await requestPersistentStorage()
+      const fresh = await inspectLocalStorageHealth()
+      setStorageHealth(fresh)
+      if (granted || fresh.persisted) {
+        showToast('已开启持久存储保护', 'success')
+      } else {
+        showToast('浏览器暂未授予持久保护，建议定期导出备份', 'info')
+      }
+    } finally {
+      setRequestingPersist(false)
     }
   }
 
@@ -414,10 +507,6 @@ export const SettingsModal = () => {
                     <span>添加其他服务</span>
                   </button>
                 </div>
-                {settings.providers.length > 1 ? (
-                  <div className={styles.hint}>提示：长按或右键上方服务标签可快速删除或重命名</div>
-                ) : null}
-
                 {addingServiceOpen ? (
                   <div className={styles.presetGrid}>
                     {PROVIDER_TEMPLATES.map((t) => (
@@ -437,59 +526,71 @@ export const SettingsModal = () => {
 
               <div className={styles.card}>
                 <div className={styles.cardTopRow}>
-                  <div>
-                    <div className={styles.cardTitle}>{active.name}</div>
-                    <div className={styles.hint}>
-                      {showRelayUrlUpfront
-                        ? '填写中转站地址与令牌 Key，刷新模型后即可对话'
-                        : '填入 API Key 并点选模型即可开始对话'}
-                    </div>
-                  </div>
-                  {settings.providers.length > 1 ? (
+                  <div className={styles.cardTitle}>{active.name}</div>
+                  <div className={styles.cardTopActions}>
                     <button
                       type="button"
-                      className={styles.iconDeleteBtn}
-                      title="删除此服务"
-                      aria-label="删除此服务"
-                      onClick={() => handleDeleteProvider(active)}
+                      className={styles.testConnBtn}
+                      disabled={testingConn}
+                      onClick={() => void handleTestConnection()}
                     >
-                      <IconTrash size={14} />
-                      <span>删除</span>
+                      <IconCheck size={13} />
+                      <span>{testingConn ? '测试中…' : '测试连接'}</span>
                     </button>
-                  ) : null}
+                    {settings.providers.length > 1 ? (
+                      <button
+                        type="button"
+                        className={styles.iconDeleteBtn}
+                        title="删除此服务"
+                        aria-label="删除此服务"
+                        onClick={() => void handleDeleteProvider(active)}
+                      >
+                        <IconTrash size={14} />
+                        <span>删除</span>
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
+
+                {connStatus ? (
+                  <div
+                    className={clsx(
+                      styles.connBanner,
+                      connStatus.ok ? styles.connBannerOk : styles.connBannerErr
+                    )}
+                  >
+                    {connStatus.ok
+                      ? `✓ 连接正常 · ${connStatus.latencyMs} ms${connStatus.modelCount ? ` · 已同步 ${connStatus.modelCount} 个模型` : ''}`
+                      : `✕ ${connStatus.error}`}
+                  </div>
+                ) : null}
 
                 {showRelayUrlUpfront ? (
                   <>
                     <div className={styles.field}>
                       <label className={styles.label}>
-                        {active.format === 'ollama' ? 'Ollama 服务地址' : '中转站 / 接口地址（Base URL）'}
+                        {active.format === 'ollama' ? 'Ollama 地址' : '接口地址（Base URL）'}
                       </label>
                       <input
                         className={styles.input}
                         placeholder={
                           active.format === 'ollama'
                             ? 'http://127.0.0.1:11434'
-                            : '例如 https://api.your-relay.com/v1'
+                            : 'https://api.your-relay.com/v1'
                         }
                         value={active.baseUrl}
                         onChange={(e) => updateActive({ baseUrl: e.target.value })}
                       />
-                      <span className={styles.hint}>
-                        {active.format === 'ollama'
-                          ? '填本机或局域网 Ollama 地址，无需带 /api 后缀。'
-                          : '支持 OneAPI / NewAPI / 各类兼容中转站，通常填到 /v1（误贴了 /v1/chat/completions 也会自动兼容）。'}
-                      </span>
                     </div>
 
                     <div className={styles.field}>
-                      <label className={styles.label}>中转协议格式</label>
+                      <label className={styles.label}>协议格式</label>
                       <div className={styles.tierGrid}>
                         {(
                           [
-                            { id: 'openai', label: 'OpenAI 兼容（常用中转）' },
-                            { id: 'anthropic', label: 'Claude 协议' },
-                            { id: 'ollama', label: '本地 Ollama' },
+                            { id: 'openai', label: 'OpenAI 兼容' },
+                            { id: 'anthropic', label: 'Claude' },
+                            { id: 'ollama', label: 'Ollama' },
                           ] as Array<{ id: ProviderFormat; label: string }>
                         ).map((fmt) => (
                           <button
@@ -510,7 +611,19 @@ export const SettingsModal = () => {
                 ) : null}
 
                 <div className={styles.field}>
-                  <label className={styles.label}>API Key</label>
+                  <div className={styles.labelRow}>
+                    <label className={styles.label}>API Key</label>
+                    {keyPortal ? (
+                      <a
+                        className={styles.guideLink}
+                        href={keyPortal.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {keyPortal.label}
+                      </a>
+                    ) : null}
+                  </div>
                   {active.apiKey.trim() && !editingKey ? (
                     <div className={styles.keySavedRow}>
                       <span className={styles.keyMask}>{maskApiKey(active.apiKey)}</span>
@@ -534,7 +647,7 @@ export const SettingsModal = () => {
                         autoComplete="off"
                         spellCheck={false}
                         placeholder={
-                          active.format === 'ollama' ? '本地运行可留空' : '粘贴 API Key（sk-...）'
+                          active.format === 'ollama' ? '本地模型可留空' : 'sk-...'
                         }
                         value={keyDraft}
                         onChange={(e) => {
@@ -556,24 +669,11 @@ export const SettingsModal = () => {
                           onClick={commitKeyDraft}
                         >
                           <IconCheck size={13} />
-                          <span>确定</span>
+                          <span>保存</span>
                         </button>
                       ) : null}
                     </div>
                   )}
-                  <div className={styles.guideFooter}>
-                    <span className={styles.hint}>{keyGuide.hint}</span>
-                    {keyGuide.linkUrl ? (
-                      <a
-                        className={styles.guideLink}
-                        href={keyGuide.linkUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {keyGuide.linkText}
-                      </a>
-                    ) : null}
-                  </div>
                 </div>
 
                 <div className={styles.field}>
@@ -641,12 +741,7 @@ export const SettingsModal = () => {
                   aria-expanded={advancedOpen}
                   onClick={() => setAdvancedOpen((v) => !v)}
                 >
-                  <div className={styles.accordionTitleBlock}>
-                    <span className={styles.cardTitle}>高级设置</span>
-                    <span className={styles.hint}>
-                      显示名称、接口协议与 Base URL（默认已配置好，通常无需改动）
-                    </span>
-                  </div>
+                  <span className={styles.cardTitle}>高级设置</span>
                   <span className={styles.accordionChevron}>
                     {advancedOpen ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
                   </span>
@@ -704,7 +799,7 @@ export const SettingsModal = () => {
                         <button
                           type="button"
                           className={clsx(styles.btn, styles.btnDanger)}
-                          onClick={() => handleDeleteProvider(active)}
+                          onClick={() => void handleDeleteProvider(active)}
                         >
                           <IconTrash size={14} />
                           <span>删除此服务</span>
@@ -740,7 +835,121 @@ export const SettingsModal = () => {
                 </div>
 
                 <div className={styles.field}>
-                  <label className={styles.label}>对话记忆容量（每次参考的历史篇幅）</label>
+                  <label className={styles.label}>主题色</label>
+                  <div className={styles.paletteGrid}>
+                    {STUDIO_PALETTES.map((p) => {
+                      const isActive = settings.palette === p.id
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={clsx(
+                            styles.paletteCard,
+                            isActive && styles.paletteCardActive
+                          )}
+                          onClick={() => settings.setPalette(p.id as StudioPalette)}
+                        >
+                          <span
+                            className={styles.paletteDot}
+                            style={{ background: p.swatch }}
+                            aria-hidden="true"
+                          />
+                          <span className={styles.paletteName}>{p.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className={styles.field}>
+                  <label className={styles.label}>正文字号</label>
+                  <div className={styles.tierGrid}>
+                    {(
+                      [
+                        { id: 'sm', label: '紧凑', sub: '14px' },
+                        { id: 'md', label: '标准', sub: '15px' },
+                        { id: 'lg', label: '舒适', sub: '16.5px' },
+                        { id: 'xl', label: '大字', sub: '18px' },
+                      ] as Array<{ id: ReadingFontSize; label: string; sub: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={clsx(
+                          styles.tierBtn,
+                          settings.readingFontSize === opt.id && styles.tierBtnActive
+                        )}
+                        onClick={() => settings.updateGeneral({ readingFontSize: opt.id })}
+                      >
+                        <span className={styles.tierTitle}>{opt.label}</span>
+                        <span className={styles.tierSub}>{opt.sub}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className={styles.field}>
+                  <label className={styles.label}>阅读字体与发送键</label>
+                  <div className={styles.tierGrid}>
+                    {(
+                      [
+                        { id: 'sans', label: '现代无衬线' },
+                        { id: 'serif', label: '书卷衬线' },
+                      ] as Array<{ id: ReadingFontFamily; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={clsx(
+                          styles.tierBtn,
+                          settings.readingFontFamily === opt.id && styles.tierBtnActive
+                        )}
+                        onClick={() => settings.updateGeneral({ readingFontFamily: opt.id })}
+                      >
+                        <span className={styles.tierTitle}>{opt.label}</span>
+                      </button>
+                    ))}
+                    {(
+                      [
+                        { id: 'enter', label: 'Enter 发送' },
+                        { id: 'ctrl_enter', label: 'Ctrl+Enter 发送' },
+                      ] as Array<{ id: SendKeyMode; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={clsx(
+                          styles.tierBtn,
+                          settings.sendKeyMode === opt.id && styles.tierBtnActive
+                        )}
+                        onClick={() => settings.updateGeneral({ sendKeyMode: opt.id })}
+                      >
+                        <span className={styles.tierTitle}>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className={styles.switchFieldRow}>
+                  <span className={styles.switchFieldLabel}>对话引号着色</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.highlightDialogue}
+                    className={clsx(
+                      styles.toggleSwitch,
+                      settings.highlightDialogue && styles.toggleSwitchOn
+                    )}
+                    onClick={() =>
+                      settings.updateGeneral({ highlightDialogue: !settings.highlightDialogue })
+                    }
+                  >
+                    <span className={styles.toggleThumb} />
+                  </button>
+                </div>
+
+                <div className={styles.field}>
+                  <label className={styles.label}>上下文容量</label>
                   <div className={styles.tierGrid}>
                     {CONTEXT_TIERS.map((tier) => {
                       const activeTier =
@@ -789,14 +998,11 @@ export const SettingsModal = () => {
                           })
                         }
                       />
-                      <span className={styles.hint}>
-                        Token（{formatApproxChineseChars(settings.defaultMaxContextTokens)}）
+                      <span className={styles.metaChip}>
+                        {formatApproxChineseChars(settings.defaultMaxContextTokens)}
                       </span>
                     </div>
                   ) : null}
-                  <div className={styles.hint}>
-                    超出容量时会自动先总结早期对话为长期记忆，避免角色突然失忆。
-                  </div>
                 </div>
 
                 <div className={styles.field}>
@@ -849,8 +1055,8 @@ export const SettingsModal = () => {
                           })
                         }
                       />
-                      <span className={styles.hint}>
-                        Token（{formatApproxChineseChars(settings.defaultMaxResponseTokens)}）
+                      <span className={styles.metaChip}>
+                        {formatApproxChineseChars(settings.defaultMaxResponseTokens)}
                       </span>
                     </div>
                   ) : null}
@@ -867,18 +1073,22 @@ export const SettingsModal = () => {
                           styles.segmentedBtn,
                           settings.contextCompression === mode && styles.segmentedBtnActive
                         )}
-                        onClick={() => settings.updateGeneral({ contextCompression: mode })}
+                        onClick={() => {
+                          if (mode !== 'off' && !requireProFeature('context_compaction')) {
+                            setOpen(false)
+                            return
+                          }
+                          settings.updateGeneral({ contextCompression: mode })
+                        }}
                       >
-                        {mode === 'off' ? '关闭' : mode === 'balanced' ? '均衡（推荐）' : '长记忆'}
+                        {mode === 'off' ? '关闭' : mode === 'balanced' ? '均衡' : '长记忆'}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className={styles.switchFieldRow}>
-                  <span className={styles.switchFieldLabel}>
-                    空对话首次选入角色卡时，自动带入角色开场白
-                  </span>
+                  <span className={styles.switchFieldLabel}>选入角色时自动带入开场白</span>
                   <button
                     type="button"
                     role="switch"
@@ -895,145 +1105,159 @@ export const SettingsModal = () => {
                   </button>
                 </div>
               </div>
+
+              <div className={styles.card}>
+                <div className={styles.cardTopRow}>
+                  <div className={styles.versionBlock}>
+                    <div className={styles.sectionTitle}>账号与授权</div>
+                    <span className={styles.metaChip}>
+                      {accountUser
+                        ? `${accountUser.nickname || accountUser.email} · ${isPro ? 'Pro' : '体验版'}`
+                        : '未登录'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={clsx(styles.btn, styles.btnPrimary)}
+                    onClick={() => {
+                      setOpen(false)
+                      openAccountModal()
+                    }}
+                  >
+                    <span>{accountUser ? '管理账号' : '登录 / 激活'}</span>
+                  </button>
+                </div>
+              </div>
             </>
           ) : null}
 
           {tab === 'update' ? (
-            <>
-              <div className={styles.card}>
-                <div className={styles.cardTopRow}>
-                  <div>
-                    <div className={styles.sectionTitle}>应用版本与更新</div>
-                    <div className={styles.hint}>
-                      当前版本：v{CURRENT_APP_VERSION}
-                      {isStaticWeb ? '（网页 / iOS PWA 版）' : `（Build ${CURRENT_ANDROID_VERSION_CODE}）`}
-                    </div>
-                  </div>
+            <div className={styles.card}>
+              <div className={styles.cardTopRow}>
+                <div className={styles.versionBlock}>
+                  <div className={styles.sectionTitle}>TavernChat v{CURRENT_APP_VERSION}</div>
+                  <span className={styles.metaChip}>
+                    {isStaticWeb ? 'Web / PWA' : `Build ${CURRENT_ANDROID_VERSION_CODE}`}
+                  </span>
                 </div>
-
                 {isStaticWeb ? (
-                  <>
-                    <div className={styles.hint}>
-                      你正在使用静态网页 / iOS PWA 版本，每次重新打开页面会自动同步最新前端资源，无需手动下载安装包。
-                    </div>
-                    <div className={styles.row}>
-                      <button
-                        type="button"
-                        className={clsx(styles.btn, styles.btnPrimary)}
-                        onClick={() => void handleRefreshStaticWeb()}
-                      >
-                        <IconRefresh size={14} />
-                        <span>立即清理缓存并刷新最新版</span>
-                      </button>
-                    </div>
-                  </>
+                  <button
+                    type="button"
+                    className={clsx(styles.btn, styles.btnPrimary)}
+                    onClick={() => void handleRefreshStaticWeb()}
+                  >
+                    <IconRefresh size={14} />
+                    <span>刷新最新资源</span>
+                  </button>
                 ) : (
-                  <>
-                    {availableUpdate ? (
-                      <div className={styles.updateHighlight}>
-                        <div className={styles.updateHighlightBody}>
-                          <strong>发现新版本 v{availableUpdate.manifest.version}</strong>
-                          <span className={styles.hint}>
-                            {availableUpdate.viaMirror
-                              ? '已通过国内镜像加速线路就绪，可直连下载安装包。'
-                              : '发现新版本，点击即可查看更新日志并下载安装包。'}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className={clsx(styles.btn, styles.btnPrimary)}
-                          onClick={() => {
-                            openUpdatePrompt(availableUpdate)
-                            setOpen(false)
-                          }}
-                        >
-                          <IconDownload size={14} />
-                          <span>查看详情并更新</span>
-                        </button>
-                      </div>
-                    ) : null}
-
-                    {updateError ? (
-                      <div className={styles.hint}>最近一次检查遇到网络问题：{updateError}</div>
-                    ) : null}
-
-                    <div className={styles.row}>
-                      <button
-                        type="button"
-                        className={clsx(styles.btn, styles.btnPrimary)}
-                        disabled={checkingUpdate}
-                        onClick={async () => {
-                          const outcome = await checkForUpdates({ force: true, silent: false })
-                          if (outcome.status === 'unconfigured') {
-                            showToast('当前为测试构建版，官方发布通道接入后即可自动检查更新', 'info')
-                          } else if (outcome.status === 'latest') {
-                            showToast(`当前已是最新版本 v${outcome.version}`, 'success')
-                          } else if (outcome.status === 'error') {
-                            showToast('检查更新失败：' + outcome.message, 'error')
-                          } else if (outcome.status === 'update') {
-                            setOpen(false)
-                          }
-                        }}
-                      >
-                        <IconRefresh size={14} />
-                        <span>{checkingUpdate ? '正在检查…' : '立即检查更新'}</span>
-                      </button>
-                    </div>
-
-                    <div className={styles.hint}>
-                      打开应用时会自动在后台检测新版本，发现更新会弹窗提醒并自动优先走国内加速下载线路。
-                    </div>
-                  </>
+                  <button
+                    type="button"
+                    className={clsx(styles.btn, styles.btnPrimary)}
+                    disabled={checkingUpdate}
+                    onClick={async () => {
+                      const outcome = await checkForUpdates({ force: true, silent: false })
+                      if (outcome.status === 'unconfigured') {
+                        showToast('当前为本地构建版', 'info')
+                      } else if (outcome.status === 'latest') {
+                        showToast(`已是最新版 v${outcome.version}`, 'success')
+                      } else if (outcome.status === 'error') {
+                        showToast('检查更新失败：' + outcome.message, 'error')
+                      } else if (outcome.status === 'update') {
+                        setOpen(false)
+                      }
+                    }}
+                  >
+                    <IconRefresh size={14} />
+                    <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
+                  </button>
                 )}
               </div>
-            </>
+
+              {!isStaticWeb && availableUpdate ? (
+                <div className={styles.updateHighlight}>
+                  <div className={styles.updateHighlightBody}>
+                    <strong>v{availableUpdate.manifest.version} 已就绪</strong>
+                    <span className={styles.metaChip}>
+                      {availableUpdate.viaMirror ? '加速线路' : '官方发布'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={clsx(styles.btn, styles.btnPrimary)}
+                    onClick={() => {
+                      openUpdatePrompt(availableUpdate)
+                      setOpen(false)
+                    }}
+                  >
+                    <IconDownload size={14} />
+                    <span>立即更新</span>
+                  </button>
+                </div>
+              ) : null}
+
+              {!isStaticWeb && updateError ? (
+                <div className={clsx(styles.connBanner, styles.connBannerErr)}>{updateError}</div>
+              ) : null}
+            </div>
           ) : null}
 
           {tab === 'data' ? (
             <>
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                accept=".png,.json,.jsonl,.charx,.zip,.lorebook,.card"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  if (e.target.files && e.target.files.length > 0) {
-                    void importFiles(e.target.files)
-                    e.target.value = ''
-                  }
-                }}
-              />
+              <div className={styles.card}>
+                <div className={styles.cardTopRow}>
+                  <div className={styles.sectionTitle}>本地存储</div>
+                  {storageHealth?.persisted === true ? (
+                    <span className={styles.storageBadgeOk}>持久保护已开启</span>
+                  ) : storageHealth?.persisted === false ? (
+                    <button
+                      type="button"
+                      className={styles.inlineActionBtn}
+                      disabled={requestingPersist}
+                      onClick={() => void handleRequestPersist()}
+                    >
+                      {requestingPersist ? '申请中…' : '开启持久保护'}
+                    </button>
+                  ) : null}
+                </div>
+                <div className={styles.statGrid}>
+                  <div className={styles.statTile}>
+                    <span className={styles.statValue}>{sessionsCount}</span>
+                    <span className={styles.statLabel}>本地对话</span>
+                  </div>
+                  <div className={styles.statTile}>
+                    <span className={styles.statValue}>
+                      {totalMessagesCount === null ? '—' : totalMessagesCount}
+                    </span>
+                    <span className={styles.statLabel}>消息记录</span>
+                  </div>
+                  <div className={styles.statTile}>
+                    <span className={styles.statValue}>{componentsCount}</span>
+                    <span className={styles.statLabel}>卡牌与规则</span>
+                  </div>
+                </div>
+                {storageHealth?.usageBytes !== null && storageHealth?.usageBytes !== undefined ? (
+                  <div className={styles.storageMetaRow}>
+                    <span className={styles.metaChip}>
+                      占用 {formatBytes(storageHealth.usageBytes)}
+                      {storageHealth.quotaBytes ? ` / ${formatBytes(storageHealth.quotaBytes)}` : ''}
+                    </span>
+                    <span className={styles.metaChip}>100% 本机存储</span>
+                  </div>
+                ) : null}
+              </div>
 
               <div className={styles.card}>
-                <div className={styles.sectionTitle}>兼容导入 SillyTavern 资产</div>
-                <div className={styles.hint}>
-                  支持一次性多选导入酒馆 PNG 角色卡（V2/V3，自动提取内嵌世界书）、世界书 JSON、OpenAI 预设 JSON、群聊 JSON、聊天记录 JSONL，以及 TavernChat 备份包。
-                </div>
-                <div className={styles.row}>
-                  <button
-                    type="button"
-                    className={clsx(styles.btn, styles.btnPrimary)}
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    <IconUpload size={14} />
-                    <span>选择文件导入</span>
-                  </button>
-                </div>
+                <div className={styles.sectionTitle}>导入本地资产</div>
+                <LocalCardDropzone compact />
               </div>
 
               {iosContext !== 'none' && !iosTipDismissed ? (
                 <div className={styles.card}>
-                  <div className={styles.sectionTitle}>iPhone / iPad 独立主屏幕体验（免安装永不掉签）</div>
-                  <div className={styles.hint}>
-                    {iosContext === 'wechat_qq'
-                      ? '当前在微信/QQ 内打开：请点右上角「…」选择「在默认浏览器（Safari）打开」，再点击底部分享图标 →「添加到主屏幕」，即可像原生 App 一样全屏离线使用。'
-                      : '点击 Safari 底部中央「分享」图标（带向上箭头的方框）→ 下滑选择「添加到主屏幕」，即可获得全屏桌面图标与更稳固的本地离线存储。'}
-                  </div>
-                  <div className={styles.row}>
+                  <div className={styles.cardTopRow}>
+                    <div className={styles.sectionTitle}>主屏幕独立模式</div>
                     <button
                       type="button"
-                      className={styles.btn}
+                      className={styles.inlineActionBtn}
                       onClick={() => {
                         dismissIosTip()
                         setIosTipDismissed(true)
@@ -1042,17 +1266,22 @@ export const SettingsModal = () => {
                       知道了
                     </button>
                   </div>
+                  <div className={styles.metaChip}>
+                    {iosContext === 'wechat_qq'
+                      ? '右上角「…」→ Safari 打开 → 分享 → 添加到主屏幕'
+                      : 'Safari 底部「分享」→「添加到主屏幕」'}
+                  </div>
                 </div>
               ) : null}
 
               <div className={styles.card}>
-                <div className={styles.sectionTitle}>本地数据备份与重置</div>
-                <div className={styles.hint}>
-                  你的全部角色卡、世界卡、对话记录与密钥均仅存储在当前设备本地。
-                  {lastBackupAt
-                    ? `上次备份：${new Date(lastBackupAt).toLocaleString()}。`
-                    : '尚未导出过本地备份。'}
-                  {needsBackupReminder ? ' 建议定期导出留档（iPhone 会优先唤起系统分享「存储到文件」），也便于在电脑与手机之间同步。' : ''}
+                <div className={styles.cardTopRow}>
+                  <div className={styles.sectionTitle}>备份与重置</div>
+                  <span className={styles.metaChip}>
+                    {lastBackupAt
+                      ? `上次备份 ${new Date(lastBackupAt).toLocaleDateString()}`
+                      : '尚未备份'}
+                  </span>
                 </div>
                 <div className={styles.row}>
                   <button
@@ -1066,10 +1295,14 @@ export const SettingsModal = () => {
                   <button
                     type="button"
                     className={clsx(styles.btn, styles.btnDanger)}
-                    onClick={() => {
-                      if (window.confirm('确定清空本地所有组件与对话记录吗？此操作不可撤销。')) {
-                        void clearAllLocalData()
-                      }
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: '清空全部本地数据？',
+                        description: '本机保存的所有角色卡、世界书与对话记录将被永久删除且不可恢复。',
+                        confirmLabel: '确认清空',
+                        tone: 'danger',
+                      })
+                      if (ok) void clearAllLocalData()
                     }}
                   >
                     <IconTrash size={14} />
@@ -1128,7 +1361,7 @@ export const SettingsModal = () => {
                   <button
                     type="button"
                     className={clsx(styles.pillMenuItem, styles.pillMenuDanger)}
-                    onClick={() => handleDeleteProvider(pillMenu.provider)}
+                    onClick={() => void handleDeleteProvider(pillMenu.provider)}
                   >
                     <IconTrash size={14} />
                     <span>删除此服务</span>

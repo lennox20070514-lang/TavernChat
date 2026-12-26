@@ -113,6 +113,51 @@ function buildDirectEndpoint(baseUrl: string, format: ProviderFormat): string {
   return hasVersionSegment(clean) ? `${clean}/chat/completions` : `${clean}/v1/chat/completions`
 }
 
+function extractUpstreamErrorMessage(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      error?: string | { message?: string; type?: string; code?: string }
+      message?: string
+      detail?: string
+    }
+    if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim()
+    if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.message === 'string') {
+      return parsed.error.message.trim()
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim()
+    if (typeof parsed.detail === 'string' && parsed.detail.trim()) return parsed.detail.trim()
+  } catch {
+    // 非 JSON 文本
+  }
+  return trimmed.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220)
+}
+
+export function formatFriendlyLlmError(status: number, rawBody: string): string {
+  const detail = extractUpstreamErrorMessage(rawBody)
+  const suffix = detail ? `（${detail.slice(0, 140)}）` : ''
+  if (status === 401) return `API Key 无效或已过期，请检查模型服务设置${suffix}`
+  if (status === 402) return `模型服务商账户余额不足，请充值后重试${suffix}`
+  if (status === 403) return `当前 API Key 无权访问该模型或接口${suffix}`
+  if (status === 404) return `模型名称不存在或接口地址有误（HTTP 404）${suffix}`
+  if (status === 429) return `请求过于频繁或触发服务商限流，请稍等几秒重试${suffix}`
+  if (status >= 500 && status <= 504) return `模型服务商暂时繁忙（HTTP ${status}），请稍后重试${suffix}`
+  return detail || `HTTP ${status}`
+}
+
+export async function testProviderConnection(
+  provider: Pick<ProviderConfig, 'baseUrl' | 'apiKey' | 'format' | 'model'>,
+  customGatewayOrigin?: string
+): Promise<{ latencyMs: number; models: string[] }> {
+  const started = performance.now()
+  const models = await fetchProviderModels(provider, customGatewayOrigin)
+  return {
+    latencyMs: Math.max(1, Math.round(performance.now() - started)),
+    models,
+  }
+}
+
 export async function fetchProviderModels(
   provider: Pick<ProviderConfig, 'baseUrl' | 'apiKey' | 'format'>,
   customGatewayOrigin?: string
@@ -161,7 +206,7 @@ export async function fetchProviderModels(
     timeout.cancel()
   }
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`)
+    throw new Error(formatFriendlyLlmError(res.status, await res.text().catch(() => res.statusText)))
   }
   const data = (await res.json()) as {
     data?: Array<{ id?: string; name?: string }>
@@ -271,14 +316,7 @@ export async function streamChatCompletion(params: StreamChatParams): Promise<vo
 
     if (!res.ok || !res.body) {
       const errBody = await res.text().catch(() => res.statusText)
-      let message = errBody
-      try {
-        const parsed = JSON.parse(errBody) as { error?: string }
-        if (parsed.error) message = parsed.error
-      } catch {
-        // 保留纯文本
-      }
-      throw new Error(message || `HTTP ${res.status}`)
+      throw new Error(formatFriendlyLlmError(res.status, errBody))
     }
 
     const reader = res.body.getReader()
@@ -362,14 +400,49 @@ export async function streamChatCompletion(params: StreamChatParams): Promise<vo
     }
   }
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  })
+  const stallController = new AbortController()
+  const onExternalAbort = () => stallController.abort()
+  if (signal) {
+    if (signal.aborted) stallController.abort()
+    else signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  const STREAM_STALL_MS = 45_000
+  let stallTimedOut = false
+  let stallTimer = window.setTimeout(() => {
+    stallTimedOut = true
+    stallController.abort()
+  }, STREAM_STALL_MS)
+  const resetStallTimer = () => {
+    window.clearTimeout(stallTimer)
+    stallTimer = window.setTimeout(() => {
+      stallTimedOut = true
+      stallController.abort()
+    }, STREAM_STALL_MS)
+  }
+
+  let res: Response
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: stallController.signal,
+    })
+  } catch (err) {
+    window.clearTimeout(stallTimer)
+    signal?.removeEventListener('abort', onExternalAbort)
+    if (stallTimedOut) {
+      throw new Error('连接模型接口超时（45 秒无响应），请检查网络或接口地址')
+    }
+    if (signal?.aborted) throw err
+    throw new Error(
+      `无法连接模型接口：${err instanceof Error ? err.message : String(err)}`
+    )
+  }
   if (!res.ok || !res.body) {
-    throw new Error((await res.text().catch(() => res.statusText)).slice(0, 400))
+    window.clearTimeout(stallTimer)
+    signal?.removeEventListener('abort', onExternalAbort)
+    throw new Error(formatFriendlyLlmError(res.status, await res.text().catch(() => res.statusText)))
   }
 
   const reader = res.body.getReader()
@@ -377,6 +450,7 @@ export async function streamChatCompletion(params: StreamChatParams): Promise<vo
   let buf = ''
   try {
     while (true) {
+      resetStallTimer()
       const { done, value } = await reader.read()
       if (done) break
       buf += decoder.decode(value, { stream: true })
@@ -404,6 +478,8 @@ export async function streamChatCompletion(params: StreamChatParams): Promise<vo
             if (delta) {
               if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
                 onEvent({ type: 'reasoning', text: delta.reasoning_content })
+              } else if (typeof delta.reasoning === 'string' && delta.reasoning) {
+                onEvent({ type: 'reasoning', text: delta.reasoning })
               }
               if (typeof delta.content === 'string' && delta.content) {
                 splitter.push(delta.content)
@@ -417,7 +493,14 @@ export async function streamChatCompletion(params: StreamChatParams): Promise<vo
     }
     splitter.flush()
     onEvent({ type: 'done' })
+  } catch (err) {
+    if (stallTimedOut) {
+      throw new Error('模型输出中途停滞超过 45 秒，已自动中断（可点击「重试生成」或「继续」）')
+    }
+    throw err
   } finally {
+    window.clearTimeout(stallTimer)
+    signal?.removeEventListener('abort', onExternalAbort)
     reader.releaseLock()
   }
 }

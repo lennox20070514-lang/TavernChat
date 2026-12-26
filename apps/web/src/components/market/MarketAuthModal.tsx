@@ -176,10 +176,6 @@ export const MarketAuthModal = ({ open, plugin, onClose, onLoggedIn }: Props) =>
             {submitting ? '请稍候…' : mode === 'login' ? '登录' : '注册'}
           </button>
         </form>
-
-        <p className={styles.hint}>
-          登录信息只保存在本机，之后浏览和下载会自动复用该会话，不需要每次重新登录。
-        </p>
       </div>
     </Modal>
   )

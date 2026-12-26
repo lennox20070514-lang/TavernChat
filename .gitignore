@@ -13,3 +13,10 @@ ref/
 *.keystore
 apps/web/android/app/build/
 apps/web/android/.gradle/
+.env
+.env.local
+.dev.vars
+apps/cloud/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

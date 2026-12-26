@@ -1,0 +1,93 @@
+:root {
+  color-scheme: light;
+
+  --font-sans:
+    'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-serif:
+    'Newsreader', 'Source Serif 4', Georgia, 'Songti SC', 'Noto Serif SC', serif;
+  --font-mono:
+    'JetBrains Mono', 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 极简蓝白主调：高纯度留白 + 冷静克制深墨 + 通透蓝点缀 */
+  --bg-page: #ffffff;
+  --bg-surface: #f7f9fc;
+  --bg-elevated: #ffffff;
+  --bg-glass: rgba(255, 255, 255, 0.8);
+  --bg-hover: #eef2f8;
+  --bg-pill: #f1f5fb;
+
+  --border-hairline: rgba(15, 23, 42, 0.07);
+  --border-default: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.24);
+
+  --ink-primary: #0f172a;
+  --ink-secondary: #475569;
+  --ink-tertiary: #8492a6;
+
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-soft: rgba(37, 99, 235, 0.1);
+  --brand-ink: #1d4ed8;
+
+  --hero-grad-a: #1d4ed8;
+  --hero-grad-b: #2563eb;
+  --hero-grad-c: #0284c7;
+
+  --emerald: #059669;
+  --emerald-soft: rgba(5, 150, 105, 0.1);
+  --amber: #b45309;
+  --amber-soft: rgba(180, 83, 9, 0.1);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 16px 40px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 28px 70px rgba(15, 23, 42, 0.14);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-page: #0b0f17;
+  --bg-surface: #111724;
+  --bg-elevated: #141b2a;
+  --bg-glass: rgba(11, 15, 23, 0.78);
+  --bg-hover: #1c2538;
+  --bg-pill: #172033;
+
+  --border-hairline: rgba(226, 236, 255, 0.08);
+  --border-default: rgba(226, 236, 255, 0.14);
+  --border-strong: rgba(226, 236, 255, 0.24);
+
+  --ink-primary: #f1f5fb;
+  --ink-secondary: #9aa7bd;
+  --ink-tertiary: #6a7890;
+
+  --brand: #60a5fa;
+  --brand-hover: #93c5fd;
+  --brand-soft: rgba(96, 165, 250, 0.15);
+  --brand-ink: #93c5fd;
+
+  --hero-grad-a: #60a5fa;
+  --hero-grad-b: #818cf8;
+  --hero-grad-c: #38bdf8;
+
+  --emerald: #34d399;
+  --emerald-soft: rgba(52, 211, 153, 0.14);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.54);
+  --shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.68);
+}

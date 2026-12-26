@@ -4,7 +4,9 @@ import {
   createMinimalPlaceholderPng,
   dataUrlToBytes,
   isPngBytes,
+  isWebpBytes,
   readCharacterJsonFromPng,
+  readCharacterJsonFromWebp,
   writeCharacterJsonToPng,
 } from './pngCard.ts'
 import type {
@@ -336,10 +338,12 @@ export function importSillyTavernCharacterJson(
   const ext = isRecord(data.extensions) ? data.extensions : {}
   const name =
     asString(data.name).trim() ||
+    asString(data.displayName).trim() ||
     asString(data.char_name).trim() ||
     asString(rootObj.name).trim() ||
+    asString(rootObj.displayName).trim() ||
     asString(rootObj.char_name).trim() ||
-    (options?.fallbackName ?? '未命名角色').replace(/\.(png|json|charx|card)$/i, '')
+    (options?.fallbackName ?? '未命名角色').replace(/\.(png|webp|json|charx|card|md|txt)$/i, '')
 
   let depthPrompt: CharacterComponent['payload']['depthPrompt']
   if (isRecord(ext.depth_prompt) && asString(ext.depth_prompt.prompt).trim()) {
@@ -350,17 +354,28 @@ export function importSillyTavernCharacterJson(
     }
   }
 
+  const inlineAvatar =
+    options?.avatarDataUrl ??
+    (asString(data.avatar).startsWith('data:image/') || asString(data.avatar).startsWith('https://')
+      ? asString(data.avatar)
+      : asString(rootObj.avatar).startsWith('data:image/') || asString(rootObj.avatar).startsWith('https://')
+        ? asString(rootObj.avatar)
+        : asString(rootObj.avatarUrl).startsWith('https://')
+          ? asString(rootObj.avatarUrl)
+          : undefined)
+
   const now = Date.now()
   const character: CharacterComponent = {
     id: makeId('char'),
     kind: 'character',
     name,
-    avatar: options?.avatarDataUrl,
+    avatar: inlineAvatar,
     tags: asStringArray(data.tags ?? rootObj.tags),
     payload: {
       description:
         asString(data.description) ||
         asString(data.char_persona) ||
+        asString(data.definition) ||
         asString(rootObj.description) ||
         asString(rootObj.char_persona),
       personality: asString(data.personality) || asString(rootObj.personality),
@@ -371,23 +386,40 @@ export function importSillyTavernCharacterJson(
         asString(rootObj.world_scenario),
       firstMessage:
         asString(data.first_mes) ||
+        asString(data.first_message) ||
         asString(data.char_greeting) ||
+        asString(data.greeting) ||
         asString(rootObj.first_mes) ||
-        asString(rootObj.char_greeting),
-      alternateGreetings: asStringArray(data.alternate_greetings),
+        asString(rootObj.first_message) ||
+        asString(rootObj.char_greeting) ||
+        asString(rootObj.greeting),
+      alternateGreetings: asStringArray(data.alternate_greetings ?? rootObj.alternate_greetings),
       exampleDialogue:
         asString(data.mes_example) ||
+        asString(data.example_dialogs) ||
         asString(data.example_dialogue) ||
         asString(rootObj.mes_example) ||
+        asString(rootObj.example_dialogs) ||
         asString(rootObj.example_dialogue),
-      systemPrompt: asString(data.system_prompt) || asString(rootObj.system_prompt),
+      systemPrompt:
+        asString(data.system_prompt) ||
+        asString(data.pre_history_instructions) ||
+        asString(rootObj.system_prompt) ||
+        asString(rootObj.pre_history_instructions),
       postHistoryInstructions:
         asString(data.post_history_instructions) || asString(rootObj.post_history_instructions),
-      creatorNotes: asString(data.creator_notes ?? rootObj.creatorcomment ?? data.creatorcomment),
-      creator: asString(data.creator ?? rootObj.creator) || undefined,
+      creatorNotes: asString(
+        data.creator_notes ?? data.tagline ?? rootObj.creatorcomment ?? data.creatorcomment
+      ),
+      creator:
+        asString(data.creator ?? rootObj.creator) ||
+        (isRecord(rootObj.creator) ? asString(rootObj.creator.displayName) : '') ||
+        undefined,
       characterVersion: asString(data.character_version ?? rootObj.character_version) || undefined,
       depthPrompt,
-      regexScripts: parseStRegexScripts(ext.regex_scripts),
+      regexScripts: parseStRegexScripts(
+        ext.regex_scripts ?? data.regex_scripts ?? rootObj.regex_scripts
+      ),
       rawExtensions: Object.keys(ext).length > 0 ? ext : undefined,
     },
     createdAt: now,
@@ -395,12 +427,13 @@ export function importSillyTavernCharacterJson(
   }
 
   let embeddedWorld: WorldComponent | undefined
-  if (isRecord(data.character_book) && data.character_book.entries) {
+  const rawBook =
+    (isRecord(data.character_book) && data.character_book.entries ? data.character_book : null) ??
+    (isRecord(rootObj.character_book) && rootObj.character_book.entries ? rootObj.character_book : null) ??
+    (Array.isArray(rootObj.lorebooks) && isRecord(rootObj.lorebooks[0]) ? rootObj.lorebooks[0] : null)
+  if (rawBook && rawBook.entries) {
     try {
-      embeddedWorld = importSillyTavernWorldJson(
-        data.character_book,
-        `${name} · 专属世界卡`
-      )
+      embeddedWorld = importSillyTavernWorldJson(rawBook, `${name} · 专属世界卡`)
       if (embeddedWorld.payload.entries.length === 0) {
         embeddedWorld = undefined
       }
@@ -410,6 +443,21 @@ export function importSillyTavernCharacterJson(
   }
 
   return { character, embeddedWorld }
+}
+
+/**
+ * 直接从 WebP 二进制文件导入酒馆角色卡（保留 WebP 头像 DataURL）
+ */
+export function importSillyTavernCharacterWebp(
+  webpBytes: Uint8Array,
+  filename?: string
+): ImportedCharacterBundle {
+  const jsonText = readCharacterJsonFromWebp(webpBytes)
+  const avatarDataUrl = bytesToDataUrl(webpBytes, 'image/webp')
+  return importSillyTavernCharacterJson(jsonText, {
+    avatarDataUrl,
+    fallbackName: filename,
+  })
 }
 
 /**
@@ -802,6 +850,12 @@ export function smartImportFile(
         bundle: importSillyTavernCharacterPng(content, fileName),
       }
     }
+    if (isWebpBytes(content)) {
+      return {
+        kind: 'character',
+        bundle: importSillyTavernCharacterWebp(content, fileName),
+      }
+    }
     if (lower.endsWith('.png')) {
       const head = new TextDecoder('utf-8').decode(content.subarray(0, 64)).trimStart()
       if (!head.startsWith('{') && !head.startsWith('[')) {
@@ -819,6 +873,49 @@ export function smartImportFile(
   if (lower.endsWith('.jsonl')) {
     const res = importSillyTavernChatJsonl(text, targetSessionId)
     return { kind: 'chat_jsonl', ...res }
+  }
+
+  // 支持纯文本 / Markdown 角色设定稿直接导入为角色卡（智能拆分 ## 开场白 / ## 性格 / ## 场景 段落）
+  if ((lower.endsWith('.md') || lower.endsWith('.txt')) && !text.trimStart().startsWith('{')) {
+    const trimmed = text.trim()
+    if (!trimmed) throw new Error('文本文件为空')
+    const headingMatch = trimmed.match(/^#\s+(.+)$/m)
+    const charName =
+      headingMatch?.[1]?.trim() || fileName.replace(/\.(md|txt)$/i, '').trim() || '导入角色'
+    const extractMdSection = (patterns: RegExp): string => {
+      const m = trimmed.match(
+        new RegExp(`^##+\\s*(?:${patterns.source})[^\\n]*\\r?\\n([\\s\\S]*?)(?=^##+\\s|$)`, 'im')
+      )
+      return m?.[1]?.trim() ?? ''
+    }
+    const firstMessage = extractMdSection(/开场白|初遇|第一句话|first\s*message|greeting/)
+    const personality = extractMdSection(/性格|人设关键词|personality/)
+    const scenario = extractMdSection(/场景|背景情境|scenario/)
+    const now = Date.now()
+    return {
+      kind: 'character',
+      bundle: {
+        character: {
+          id: makeId('char'),
+          kind: 'character',
+          name: charName,
+          tags: ['文本导入'],
+          payload: {
+            description: trimmed,
+            personality,
+            scenario,
+            firstMessage,
+            alternateGreetings: [],
+            exampleDialogue: '',
+            systemPrompt: '',
+            postHistoryInstructions: '',
+            creatorNotes: `由 ${fileName} 导入`,
+          },
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    }
   }
 
   const parsed = parseJsonSafe(text)
@@ -850,17 +947,19 @@ export function smartImportFile(
     }
   }
 
-  // 3. 酒馆角色卡 V2/V3 或 V1/Pygmalion JSON
+  // 3. 酒馆角色卡 V2/V3 或 V1/Pygmalion/Wyvern JSON
   if (
     parsed.spec === 'chara_card_v2' ||
     parsed.spec === 'chara_card_v3' ||
     isRecord(parsed.character) ||
     isRecord(parsed.card) ||
-    (isRecord(parsed.data) && ('first_mes' in parsed.data || 'name' in parsed.data)) ||
+    (isRecord(parsed.data) && ('first_mes' in parsed.data || 'first_message' in parsed.data || 'name' in parsed.data)) ||
     'first_mes' in parsed ||
+    'first_message' in parsed ||
     'char_persona' in parsed ||
     'char_greeting' in parsed ||
-    'char_name' in parsed
+    'char_name' in parsed ||
+    'displayName' in parsed
   ) {
     return {
       kind: 'character',
@@ -891,5 +990,39 @@ export function smartImportFile(
     }
   }
 
-  throw new Error('无法识别该 JSON 文件：请导入酒馆 PNG / CHARX 角色卡、世界书、预设、聊天记录或 TavernChat 备份')
+  throw new Error('无法识别该文件：请导入酒馆 PNG / WebP / CHARX / ZIP 角色卡、世界书、预设、聊天记录或 Markdown 设定稿')
+}
+
+/**
+ * 批量智能导入：单个普通文件返回 1 条结果；若拖入包含多张角色卡/世界书的 `.zip` 合集包则自动逐一拆包解析。
+ */
+export function smartImportFileBatch(
+  fileName: string,
+  content: Uint8Array | string,
+  targetSessionId = makeId('sess')
+): DetectedImportResult[] {
+  const lower = fileName.toLowerCase()
+  if (content instanceof Uint8Array && isZipBytes(content) && !lower.endsWith('.charx')) {
+    const entries = readZipEntries(content).filter(
+      (entry) =>
+        !entry.name.startsWith('__MACOSX/') &&
+        !entry.name.endsWith('/') &&
+        /\.(png|webp|json|jsonl|charx|card|md|txt)$/i.test(entry.name)
+    )
+    const hasRootCharxCard = entries.some((e) => /(^|\/)card\.json$/i.test(e.name))
+    const cardLikeCount = entries.filter((e) => /\.(png|webp|json|charx|card)$/i.test(e.name)).length
+    if (!hasRootCharxCard && cardLikeCount > 0) {
+      const results: DetectedImportResult[] = []
+      for (const entry of entries) {
+        try {
+          const baseName = entry.name.split('/').pop() || entry.name
+          results.push(smartImportFile(baseName, entry.data, makeId('sess')))
+        } catch {
+          // 跳过合集包里的装饰图或 README
+        }
+      }
+      if (results.length > 0) return results
+    }
+  }
+  return [smartImportFile(fileName, content, targetSessionId)]
 }

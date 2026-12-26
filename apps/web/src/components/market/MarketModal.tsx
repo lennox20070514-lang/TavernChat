@@ -1,4 +1,6 @@
+import NumberFlow from '@number-flow/react'
 import clsx from 'clsx'
+import useEmblaCarousel from 'embla-carousel-react'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   smartImportFile,
@@ -30,6 +32,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronLeft,
+  IconChevronRight,
   IconClose,
   IconDownload,
   IconGlobe,
@@ -38,7 +41,10 @@ import {
   IconSearch,
   IconSliders,
   IconTrash,
+  IconUpload,
 } from '../base/icons.tsx'
+import { confirmDialog } from '../base/ConfirmDialog.tsx'
+import { LocalCardDropzone } from '../base/LocalCardDropzone.tsx'
 import { Modal } from '../base/Modal.tsx'
 import { MarketAuthModal } from './MarketAuthModal.tsx'
 import { MarketDetailModal } from './MarketDetailModal.tsx'
@@ -48,7 +54,50 @@ type MarketView = 'catalog' | 'sources'
 type Category = 'all' | MarketResourceKind
 
 const EMPTY_CATALOG: MarketCatalog = { cards: [], sources: [] }
-const REMOTE_SEARCH_PLUGIN_IDS = new Set(['pixel-tavern', 'chub-ai', 'chub-zh', 'chub-rpg'])
+const REMOTE_SEARCH_PLUGIN_IDS = new Set([
+  'wyvern-ai',
+  'pygmalion-chat',
+  'pixel-tavern',
+  'chub-ai',
+  'chub-zh',
+  'chub-rpg',
+])
+const PLUGIN_PRIORITY: Record<string, number> = {
+  'tavern-official': 0,
+  'wyvern-ai': 1,
+  'pygmalion-chat': 2,
+  'chub-zh': 3,
+  'chub-ai': 4,
+  'chub-rpg': 5,
+  'bae-ppl-studio': 6,
+  'pixel-tavern': 7,
+}
+const SPOTLIGHT_SLIDES = [
+  {
+    id: 'tavern-official',
+    title: '官方精选 · 中文原创',
+    desc: '12 张原生中文角色、世界书与叙事预设',
+    tone: 'ice',
+  },
+  {
+    id: 'wyvern-ai',
+    title: 'WyvernChat 开源社区',
+    desc: '高质感角色与世界书，支持全站搜索',
+    tone: 'sage',
+  },
+  {
+    id: 'pygmalion-chat',
+    title: 'Pygmalion 开放角色库',
+    desc: '4,600+ 公开角色，原生 V2 格式直装',
+    tone: 'warm',
+  },
+  {
+    id: 'chub-ai',
+    title: 'Chub.ai 全球社区',
+    desc: '中文、二次元、奇幻世界书与规则预设',
+    tone: 'lavender',
+  },
+] as const
 const KIND_ORDER: Record<MarketResourceKind, number> = { character: 0, world: 1, rule: 2 }
 const KIND_LABELS: Record<MarketResourceKind, string> = {
   character: '角色卡',
@@ -64,6 +113,27 @@ const CATEGORY_TABS: Array<{ key: Category; label: string }> = [
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const cardKey = (card: MarketCard): string => card.pluginId + ':' + card.id
+
+const CardThumb = ({ url, name }: { url?: string; name: string }) => {
+  const [failed, setFailed] = useState(false)
+  if (!url || failed) {
+    return (
+      <span className={styles.cardThumbFallback} aria-hidden="true">
+        {name.slice(0, 1)}
+      </span>
+    )
+  }
+  return (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className={styles.cardThumb}
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
 const SkeletonCard = () => (
   <div className={styles.skeletonCard} aria-hidden="true">
@@ -109,6 +179,19 @@ export const MarketModal = () => {
   const [page, setPage] = useState(1)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(true)
+  const [importDrawerOpen, setImportDrawerOpen] = useState(false)
+  const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true, align: 'start' })
+  const [activeSlide, setActiveSlide] = useState(0)
+
+  useEffect(() => {
+    if (!emblaApi) return
+    const onSelect = () => setActiveSlide(emblaApi.selectedScrollSnap())
+    onSelect()
+    emblaApi.on('select', onSelect)
+    return () => {
+      emblaApi.off('select', onSelect)
+    }
+  }, [emblaApi])
 
   const refreshCatalog = useCallback(async () => {
     setLoading(true)
@@ -162,6 +245,7 @@ export const MarketModal = () => {
     setRemoteResults(null)
     setSearching(false)
     setSelectedCard(null)
+    setImportDrawerOpen(false)
     void refreshCatalog()
     void refreshPlugins()
   }, [open, refreshCatalog, refreshPlugins])
@@ -352,7 +436,9 @@ export const MarketModal = () => {
       })
       .sort(
         (a, b) =>
+          (PLUGIN_PRIORITY[a.pluginId] ?? 99) - (PLUGIN_PRIORITY[b.pluginId] ?? 99) ||
           KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
+          (b.downloadCount ?? 0) - (a.downloadCount ?? 0) ||
           a.name.localeCompare(b.name, 'zh-Hans-CN')
       )
   }, [
@@ -413,7 +499,11 @@ export const MarketModal = () => {
     componentKind,
   })
 
-  const saveWithOrigin = async (card: MarketCard, component: ComponentItem) => {
+  const saveWithOrigin = async (
+    card: MarketCard,
+    component: ComponentItem,
+    options?: { skipQuotaCheck?: boolean }
+  ): Promise<boolean> => {
     const existing = useAppStore
       .getState()
       .components.find(
@@ -422,8 +512,11 @@ export const MarketModal = () => {
           entry.origin.listingId === card.id &&
           entry.origin.componentKind === component.kind
       )
-    if (existing) return
-    await upsertComponent({ ...component, origin: buildOrigin(card, component.kind) })
+    if (existing) return true
+    const avatar =
+      component.avatar ||
+      (card.coverUrl && card.coverUrl.startsWith('data:image/') ? card.coverUrl : undefined)
+    return upsertComponent({ ...component, avatar, origin: buildOrigin(card, component.kind) }, options)
   }
 
   const installCard = async (card: MarketCard) => {
@@ -437,19 +530,22 @@ export const MarketModal = () => {
       )
       const imported = smartImportFile(card.fileName, bytes, 'market-download')
 
+      let saved = false
       if (imported.kind === 'character' && card.kind === 'character') {
-        await saveWithOrigin(card, imported.bundle.character)
-        if (imported.bundle.embeddedWorld) {
-          await saveWithOrigin(card, imported.bundle.embeddedWorld)
+        saved = await saveWithOrigin(card, imported.bundle.character)
+        if (saved && imported.bundle.embeddedWorld) {
+          await saveWithOrigin(card, imported.bundle.embeddedWorld, { skipQuotaCheck: true })
         }
       } else if (imported.kind === 'world' && card.kind === 'world') {
-        await saveWithOrigin(card, imported.world)
+        saved = await saveWithOrigin(card, imported.world)
       } else if (imported.kind === 'rule' && card.kind === 'rule') {
-        await saveWithOrigin(card, imported.rule)
+        saved = await saveWithOrigin(card, imported.rule)
       } else {
         throw new Error('来源文件与资源分类不一致')
       }
-      showToast(`${card.name} 已下载到卡牌库`, 'success')
+      if (saved) {
+        showToast(`${card.name} 已下载到卡牌库`, 'success')
+      }
     } catch (err) {
       showToast(errorMessage(err), 'error')
     } finally {
@@ -476,7 +572,13 @@ export const MarketModal = () => {
     )
     if (matches.length === 0) return
     const extra = matches.length > 1 ? '及其配套内容' : ''
-    if (!window.confirm(`从卡牌库移除「${card.name}」${extra}？`)) return
+    const ok = await confirmDialog({
+      title: `移除「${card.name}」${extra}？`,
+      description: '将从本机卡牌库移除，之后随时可以从卡牌市场重新下载。',
+      confirmLabel: '确认移除',
+      tone: 'danger',
+    })
+    if (!ok) return
     try {
       for (const component of matches) {
         await deleteComponent(component.id)
@@ -507,7 +609,13 @@ export const MarketModal = () => {
 
   const handleRemoveManifest = async (plugin: MarketPluginView) => {
     if (!plugin.manifestUrl) return
-    if (!window.confirm(`移除来源“${plugin.name}”？已经下载到卡牌库的内容不会被删除。`)) return
+    const ok = await confirmDialog({
+      title: `移除订阅来源「${plugin.name}」？`,
+      description: '已经下载到本机卡牌库的内容不会被删除。',
+      confirmLabel: '移除来源',
+      tone: 'danger',
+    })
+    if (!ok) return
     removeManifestPlugin(plugin.manifestUrl)
     await Promise.all([refreshPlugins(), refreshCatalog()])
   }
@@ -533,11 +641,7 @@ export const MarketModal = () => {
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={
-              selectedSourceIds.length > 0 || selectedTags.length > 0
-                ? '在已选筛选条件内继续搜索…'
-                : '搜索角色、世界书、规则、标签或作者…'
-            }
+            placeholder="搜索角色、世界书或规则…"
           />
           {query ? (
             <button
@@ -552,15 +656,88 @@ export const MarketModal = () => {
         </label>
         <button
           type="button"
+          className={clsx(styles.importToggleBtn, importDrawerOpen && styles.importToggleBtnActive)}
+          onClick={() => setImportDrawerOpen((v) => !v)}
+          title="批量导入本地 PNG / WebP / CHARX / ZIP / JSON / MD 卡牌"
+        >
+          <IconUpload size={14} />
+          <span className={styles.sourcesLabel}>本地导入</span>
+        </button>
+        <button
+          type="button"
           className={styles.sourcesBtn}
           onClick={() => setView('sources')}
-          title="添加来源"
-          aria-label="添加来源"
+          title="来源管理与自定义清单"
+          aria-label="来源管理"
         >
-          <IconGlobe size={15} />
-          <span className={styles.sourcesLabel}>添加来源</span>
+          <IconGlobe size={14} />
+          <span className={styles.sourcesLabel}>来源管理</span>
         </button>
       </div>
+
+      {importDrawerOpen ? (
+        <div className={styles.importDropWrap}>
+          <LocalCardDropzone compact />
+        </div>
+      ) : null}
+
+      {!query.trim() && !onlyInstalled && selectedSourceIds.length === 0 && selectedTags.length === 0 ? (
+        <div className={styles.spotlightSection}>
+          <div className={styles.emblaViewport} ref={emblaRef}>
+            <div className={styles.emblaContainer}>
+              {SPOTLIGHT_SLIDES.map((slide) => {
+                const srcCount = catalog.cards.filter((c) => c.pluginId === slide.id).length
+                return (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    className={clsx(styles.spotlightSlide, styles[`tone_${slide.tone}`])}
+                    onClick={() => setSelectedSourceIds([slide.id])}
+                  >
+                    <strong className={styles.spotlightTitle}>{slide.title}</strong>
+                    <span className={styles.spotlightDesc}>{slide.desc}</span>
+                    <span className={styles.spotlightFooter}>
+                      <span>{srcCount > 0 ? `${srcCount} 张` : '同步中…'}</span>
+                      <span>→</span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <div className={styles.spotlightControls}>
+            <div className={styles.spotlightDots}>
+              {SPOTLIGHT_SLIDES.map((s, i) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-label={`切换到第 ${i + 1} 个专题`}
+                  className={clsx(styles.spotlightDot, activeSlide === i && styles.spotlightDotActive)}
+                  onClick={() => emblaApi?.scrollTo(i)}
+                />
+              ))}
+            </div>
+            <div className={styles.spotlightArrows}>
+              <button
+                type="button"
+                className={styles.spotlightArrowBtn}
+                aria-label="上一专题"
+                onClick={() => emblaApi?.scrollPrev()}
+              >
+                <IconChevronLeft size={13} />
+              </button>
+              <button
+                type="button"
+                className={styles.spotlightArrowBtn}
+                aria-label="下一专题"
+                onClick={() => emblaApi?.scrollNext()}
+              >
+                <IconChevronRight size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className={styles.filterRow}>
         <div className={styles.filterPills}>
@@ -605,7 +782,9 @@ export const MarketModal = () => {
         </div>
 
         <div className={styles.filterMeta}>
-          <span className={styles.filterCount}>{filtered.length} 个结果</span>
+          <span className={styles.filterCount}>
+            <NumberFlow value={filtered.length} /> 个结果
+          </span>
           {hasActiveFilters ? (
             <button type="button" className={styles.resetFilterBtn} onClick={clearAllFilters}>
               重置
@@ -619,7 +798,7 @@ export const MarketModal = () => {
           {filterPanel === 'source' ? (
             <div className={styles.drawerSection}>
               <div className={styles.drawerHeader}>
-                <span>按来源筛选（可多选，与搜索框叠加生效）</span>
+                <span>按来源筛选</span>
                 {selectedSourceIds.length > 0 ? (
                   <button
                     type="button"
@@ -660,7 +839,7 @@ export const MarketModal = () => {
           ) : (
             <div className={styles.drawerSection}>
               <div className={styles.drawerHeader}>
-                <span>按标签筛选（交集叠加，先选条件再搜更精准）</span>
+                <span>按标签筛选</span>
                 {selectedTags.length > 0 ? (
                   <button
                     type="button"
@@ -673,7 +852,7 @@ export const MarketModal = () => {
               </div>
               <input
                 className={styles.tagMiniInput}
-                placeholder="快速找标签（如 Anime / Chinese / Fantasy / RPG）…"
+                placeholder="筛选标签…"
                 value={tagQuery}
                 onChange={(e) => setTagQuery(e.target.value)}
               />
@@ -795,10 +974,10 @@ export const MarketModal = () => {
       ) : filtered.length === 0 ? (
         <div className={styles.state}>
           {searching
-            ? '正在搜索全部卡牌…'
+            ? '正在搜索…'
             : onlyInstalled
-              ? '这里还没有已下载的资源。'
-              : '没有匹配的资源。换个关键词试试，或点右上角「添加来源」订阅更多开源目录。'}
+              ? '暂无已下载卡片'
+              : '未找到匹配卡片'}
         </div>
       ) : (
         <div className={styles.grid}>
@@ -820,20 +999,25 @@ export const MarketModal = () => {
                   }
                 }}
               >
-                <div className={styles.cardTitleRow}>
-                  <h3>{card.name}</h3>
-                  <span className={styles.kindBadge}>{KIND_LABELS[card.kind]}</span>
-                  {installed ? (
-                    <span className={styles.installedBadge}>
-                      <IconCheck size={10} /> 已下载
-                    </span>
-                  ) : null}
+                <div className={styles.cardHeader}>
+                  <CardThumb url={card.coverUrl} name={card.name} />
+                  <div className={styles.cardHeadMain}>
+                    <div className={styles.cardTitleRow}>
+                      <h3>{card.name}</h3>
+                      <span className={styles.kindBadge}>{KIND_LABELS[card.kind]}</span>
+                      {installed ? (
+                        <span className={styles.installedBadge}>
+                          <IconCheck size={10} /> 已下载
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className={styles.cardMeta}>
+                      <span>{card.creator}</span>
+                      <span>·</span>
+                      <span>{card.pluginName}</span>
+                    </div>
+                  </div>
                 </div>
-                <div className={styles.cardMeta}>
-                  <span>作者：{card.creator}</span>
-                  <span>来源：{card.pluginName}</span>
-                </div>
-                {card.license ? <div className={styles.cardMeta}>授权：{card.license}</div> : null}
                 <p className={styles.cardDescription}>{card.description || '来源没有提供简介。'}</p>
                 {card.tags.length > 0 ? (
                   <div className={styles.tags}>
@@ -962,19 +1146,12 @@ export const MarketModal = () => {
         </button>
       </div>
 
-      <div className={styles.sourceGuideBanner}>
-        <IconGlobe size={14} />
-        <span>
-          可粘贴自定义清单 JSON 地址（HTTPS，如 GitHub Raw / 镜像地址）订阅更多开源卡包；内置免登录精选源已包含 Chub.ai 开源社区与 Bae · ppl.studio，需账号的来源登录后才会展示在市场中。
-        </span>
-      </div>
-
       <form className={styles.addRow} onSubmit={handleAddManifest}>
         <IconPlus size={14} />
         <input
           value={manifestInput}
           onChange={(event) => setManifestInput(event.target.value)}
-          placeholder="粘贴来源清单 JSON 地址（如 GitHub raw）"
+          placeholder="输入 HTTPS 清单 JSON 地址"
           spellCheck={false}
         />
         <button type="submit" disabled={addingManifest || manifestInput.trim() === ''}>
@@ -1061,13 +1238,6 @@ export const MarketModal = () => {
             )
           })
         )}
-      </div>
-
-      <div className={styles.footnote}>
-        <span>
-          <IconCheck size={11} /> 来源只描述目录与资源，不执行远程代码
-        </span>
-        <span>目前只接入免费来源</span>
       </div>
     </>
   )

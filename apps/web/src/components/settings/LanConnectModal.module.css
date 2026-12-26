@@ -2,30 +2,54 @@
   padding: 16px 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   color: var(--text-primary);
 }
 
-.noticeBanner {
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--accent);
+.pillRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reqPill {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--accent);
   background: var(--accent-soft);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.stepRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.webOptionsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.optionCard {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.noticeTitle {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.noticeSub {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+@media (max-width: 640px) {
+  .webOptionsGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .steps {

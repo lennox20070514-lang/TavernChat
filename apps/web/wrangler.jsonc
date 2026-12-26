@@ -1,0 +1,15 @@
+{
+  "$schema": "../cloud/node_modules/wrangler/config-schema.json",
+  "name": "tavernchat-web",
+  "compatibility_date": "2026-11-27",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [
+    {
+      "pattern": "tavern.13022912.xyz",
+      "custom_domain": true
+    }
+  ]
+}

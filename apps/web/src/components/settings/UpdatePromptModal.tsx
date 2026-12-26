@@ -33,26 +33,14 @@ export const UpdatePromptModal = () => {
           <span className={styles.oldVer}>v{CURRENT_APP_VERSION}</span>
           <span className={styles.arrow}>→</span>
           <span className={styles.newVer}>v{manifest.version}</span>
-          {manifest.androidVersionCode ? (
-            <span className={styles.buildTag}>Build {manifest.androidVersionCode}</span>
-          ) : null}
+          <span className={styles.buildTag}>覆盖安装保留数据</span>
         </div>
-
-        {manifest.publishedAt ? (
-          <div className={styles.dateText}>
-            发布时间：{new Date(manifest.publishedAt).toLocaleString()}
-          </div>
-        ) : null}
 
         <div className={styles.changelogBox}>
-          <div className={styles.changelogTitle}>更新说明</div>
+          <div className={styles.changelogTitle}>更新内容</div>
           <div className={styles.changelogText}>
-            {manifest.changelog || '包含体验优化与问题修复，建议下载最新安装包覆盖安装（本地角色卡与对话数据会保留）。'}
+            {manifest.changelog || '体验优化与问题修复。'}
           </div>
-        </div>
-
-        <div className={styles.tip}>
-          安卓安装提示：下载 APK 后直接覆盖安装即可，本地角色卡、世界书与聊天记录不会丢失。
         </div>
 
         <div className={styles.actions}>

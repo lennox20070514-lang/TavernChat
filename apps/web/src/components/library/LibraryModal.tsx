@@ -40,6 +40,7 @@ import {
   IconTrash,
   IconUpload,
 } from '../base/icons.tsx'
+import { confirmDialog } from '../base/ConfirmDialog.tsx'
 import { Modal } from '../base/Modal.tsx'
 import styles from './LibraryModal.module.css'
 
@@ -188,7 +189,7 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
       <div className={styles.groupEditor}>
         <span className={styles.groupEditorLabel}>分组</span>
         {groups.length === 0 ? (
-          <span className={styles.groupEditorEmpty}>可在卡牌库列表上方「新建分组」归类。</span>
+          <span className={styles.groupEditorEmpty}>暂无分组</span>
         ) : (
           <div className={styles.groupEditorOptions}>
             {groups.map((group) => {
@@ -217,26 +218,26 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
         return (
           <>
             <div className={styles.field}>
-              <label className={styles.label}>角色设定（外貌、背景、说话方式）</label>
+              <label className={styles.label}>角色设定</label>
               <textarea
                 className={styles.textarea}
                 style={{ minHeight: 120 }}
-                placeholder="描述这位角色的身份、经历与语言风格，支持 {{char}} 与 {{user}} 占位符…"
+                placeholder="身份、背景与说话风格（支持 {{char}} / {{user}}）"
                 value={char.payload.description}
                 onChange={(e) => updatePayload({ description: e.target.value })}
               />
             </div>
             <div className={styles.field}>
-              <label className={styles.label}>开场白（首次选入空对话时可自动带入）</label>
+              <label className={styles.label}>开场白</label>
               <textarea
                 className={styles.textarea}
-                placeholder="角色出场时的第一句话或动作描写…"
+                placeholder="角色出场时的第一句台词或描写"
                 value={char.payload.firstMessage}
                 onChange={(e) => updatePayload({ firstMessage: e.target.value })}
               />
             </div>
             <details className={styles.fold}>
-              <summary>更多角色细节（性格、场景、对话示例、系统覆盖指令）</summary>
+              <summary>更多设定</summary>
               <div className={styles.foldBody}>
                 <div className={styles.field}>
                   <label className={styles.label}>性格摘要</label>
@@ -255,7 +256,7 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
                   />
                 </div>
                 <div className={styles.field}>
-                  <label className={styles.label}>示例对话（可帮助稳定语气）</label>
+                  <label className={styles.label}>示例对话</label>
                   <textarea
                     className={styles.textarea}
                     value={char.payload.exampleDialogue}
@@ -263,7 +264,7 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
                   />
                 </div>
                 <div className={styles.field}>
-                  <label className={styles.label}>角色专属系统提示词（可选）</label>
+                  <label className={styles.label}>专属系统指令</label>
                   <textarea
                     className={styles.textarea}
                     value={char.payload.systemPrompt}
@@ -325,24 +326,22 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
             {lightHelpOpen ? (
               <div className={styles.helpBox} role="note">
                 <div className={styles.helpBoxHeader}>
-                  <span>蓝灯常驻 vs 绿灯关键词 说明</span>
+                  <span>触发方式</span>
                   <button
                     type="button"
                     className={styles.searchClear}
                     style={{ position: 'static' }}
-                    aria-label="收起说明"
+                    aria-label="收起"
                     onClick={() => setLightHelpOpen(false)}
                   >
                     <IconClose size={13} />
                   </button>
                 </div>
                 <div>
-                  <span className={styles.helpDotBlue}>● 蓝灯常驻</span>
-                  ：无论聊天提到什么，这条设定<strong>每次都会固定发给 AI</strong>，适合核心世界观、基础规则或时代背景。
+                  <span className={styles.helpDotBlue}>● 蓝灯常驻</span>：每轮固定注入
                 </div>
                 <div>
-                  <span className={styles.helpDotGreen}>● 绿灯关键词</span>
-                  ：平时隐藏不占额度，<strong>只有最近对话出现你填的任意关键词时</strong>才自动触发注入，适合特定地点、NPC、道具或支线设定。
+                  <span className={styles.helpDotGreen}>● 绿灯关键词</span>：命中关键词时注入
                 </div>
               </div>
             ) : null}
@@ -476,7 +475,7 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
             ))}
 
             <details className={styles.fold}>
-              <summary>世界卡全局扫描设置（递归扫描、深度、预算）</summary>
+              <summary>扫描设置</summary>
               <div className={styles.foldBody}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
                   <input
@@ -484,11 +483,11 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
                     checked={world.payload.recursive}
                     onChange={(e) => updatePayload({ recursive: e.target.checked })}
                   />
-                  <span>开启递归扫描（已触发条目的内容可连锁触发其他条目）</span>
+                  <span>递归扫描</span>
                 </label>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <div className={styles.field} style={{ flex: 1 }}>
-                    <label className={styles.label}>扫描最近消息数</label>
+                    <label className={styles.label}>扫描消息数</label>
                     <input
                       className={styles.input}
                       type="number"
@@ -500,7 +499,7 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
                     />
                   </div>
                   <div className={styles.field} style={{ flex: 1 }}>
-                    <label className={styles.label}>Token 预算上限（0 为自动）</label>
+                    <label className={styles.label}>Token 预算（0 自动）</label>
                     <input
                       className={styles.input}
                       type="number"
@@ -535,20 +534,20 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
               />
             </div>
             <div className={styles.field}>
-              <label className={styles.label}>核心系统指令（System Prompt）</label>
+              <label className={styles.label}>系统指令</label>
               <textarea
                 className={styles.textarea}
                 style={{ minHeight: 140 }}
-                placeholder="定义整体文风、叙事视角与基本规则，支持 {{char}} / {{user}}…"
+                placeholder="定义文风、视角与基础规则（支持 {{char}} / {{user}}）"
                 value={rule.payload.systemPrompt}
                 onChange={(e) => updatePayload({ systemPrompt: e.target.value })}
               />
             </div>
             <details className={styles.fold}>
-              <summary>高级设置（尾部强化指令、温度与采样）</summary>
+              <summary>高级参数</summary>
               <div className={styles.foldBody}>
                 <div className={styles.field}>
-                  <label className={styles.label}>对话末尾强化指令（Post-History Instructions）</label>
+                  <label className={styles.label}>末尾强化指令</label>
                   <textarea
                     className={styles.textarea}
                     value={rule.payload.postHistoryInstructions}
@@ -557,13 +556,14 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <div className={styles.field} style={{ flex: 1 }}>
-                    <label className={styles.label}>Temperature（留空跟随模型默认）</label>
+                    <label className={styles.label}>Temperature</label>
                     <input
                       className={styles.input}
                       type="number"
                       step={0.05}
                       min={0}
                       max={2}
+                      placeholder="默认"
                       value={rule.payload.temperature ?? ''}
                       onChange={(e) =>
                         updatePayload({
@@ -573,11 +573,12 @@ const CardFormFields = ({ card, groups, onChange, onUploadAvatar }: CardFormFiel
                     />
                   </div>
                   <div className={styles.field} style={{ flex: 1 }}>
-                    <label className={styles.label}>最大回复 Token（可选）</label>
+                    <label className={styles.label}>最大回复 Token</label>
                     <input
                       className={styles.input}
                       type="number"
                       step={256}
+                      placeholder="默认"
                       value={rule.payload.maxTokens ?? ''}
                       onChange={(e) =>
                         updatePayload({
@@ -956,8 +957,14 @@ export const LibraryModal = () => {
     showToast(`已创建分组「${created.name}」`, 'success')
   }
 
-  const handleDeleteGroup = (group: MarketGroup) => {
-    if (!window.confirm(`删除分组「${group.name}」？卡牌本身不会被删除。`)) return
+  const handleDeleteGroup = async (group: MarketGroup) => {
+    const ok = await confirmDialog({
+      title: `删除分组「${group.name}」？`,
+      description: '仅删除该分组标签，分组内的卡牌本身会保留在卡牌库中。',
+      confirmLabel: '删除分组',
+      tone: 'danger',
+    })
+    if (!ok) return
     deleteMarketGroup(group.id)
     setGroups(listMarketGroups())
     if (groupFilter === group.id) setGroupFilter('all')
@@ -1039,7 +1046,7 @@ export const LibraryModal = () => {
         ref={importInputRef}
         type="file"
         multiple
-        accept=".png,.json,.jsonl,.charx,.zip,.lorebook,.card"
+        accept=".png,.webp,.json,.jsonl,.charx,.zip,.lorebook,.card,.md,.txt"
         style={{ display: 'none' }}
         onChange={async (e) => {
           if (e.target.files && e.target.files.length > 0) {
@@ -1405,8 +1412,14 @@ export const LibraryModal = () => {
                 <button
                   type="button"
                   className={clsx(styles.btn, styles.btnDanger)}
-                  onClick={() => {
-                    if (window.confirm(`确定删除「${selected.name}」吗？`)) {
+                  onClick={async () => {
+                    const ok = await confirmDialog({
+                      title: `删除「${selected.name}」？`,
+                      description: '删除后会同时从所有已挂载的对话中移除，且不可撤销。',
+                      confirmLabel: '确认删除',
+                      tone: 'danger',
+                    })
+                    if (ok) {
                       const delId = selected.id
                       setSelectedId(null)
                       setViewMode('list')
@@ -1460,8 +1473,14 @@ export const LibraryModal = () => {
                 <button
                   type="button"
                   className={clsx(styles.btn, styles.btnDanger)}
-                  onClick={() => {
-                    if (window.confirm(`确定删除「${selected.name}」吗？`)) {
+                  onClick={async () => {
+                    const ok = await confirmDialog({
+                      title: `删除「${selected.name}」？`,
+                      description: '删除后会同时从所有已挂载的对话中移除，且不可撤销。',
+                      confirmLabel: '确认删除',
+                      tone: 'danger',
+                    })
+                    if (ok) {
                       const delId = selected.id
                       setSelectedId(null)
                       setViewMode('list')

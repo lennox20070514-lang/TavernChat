@@ -138,6 +138,119 @@ export function isPngBytes(bytes: Uint8Array): boolean {
   return true
 }
 
+export function isWebpBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false
+  return (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  )
+}
+
+function readUint32LE(bytes: Uint8Array, offset: number): number {
+  return (
+    (bytes[offset]! |
+      (bytes[offset + 1]! << 8) |
+      (bytes[offset + 2]! << 16) |
+      (bytes[offset + 3]! << 24)) >>>
+    0
+  )
+}
+
+function extractBalancedJson(text: string, startIdx: number): string | null {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = startIdx; i < text.length; i += 1) {
+    const ch = text[i]!
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth += 1
+    } else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) {
+        return text.slice(startIdx, i + 1)
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 从 WebP 角色卡（RisuAI / Character Tavern / Chub 导出格式）读取嵌入的 SillyTavern V2/V3 JSON 元数据。
+ */
+export function readCharacterJsonFromWebp(webpBytes: Uint8Array): string {
+  if (!isWebpBytes(webpBytes)) {
+    throw new Error('不是有效的 WebP 图片文件')
+  }
+  let offset = 12
+  const candidateTexts: string[] = []
+  const decoder = new TextDecoder('utf-8', { fatal: false })
+
+  while (offset + 8 <= webpBytes.length) {
+    const fourCC = bytesToAscii(webpBytes.subarray(offset, offset + 4))
+    const chunkSize = readUint32LE(webpBytes, offset + 4)
+    const dataStart = offset + 8
+    const dataEnd = Math.min(webpBytes.length, dataStart + chunkSize)
+    if (fourCC === 'EXIF' || fourCC === 'XMP ' || fourCC === 'CHAR' || fourCC === 'CCV3') {
+      const slice = webpBytes.subarray(dataStart, dataEnd)
+      candidateTexts.push(decoder.decode(slice))
+    }
+    offset = dataStart + chunkSize + (chunkSize % 2)
+    if (chunkSize === 0 && offset <= dataStart) break
+  }
+
+  for (const rawText of candidateTexts) {
+    // 1. 尝试直接解析嵌入 JSON 对象（如 {"spec":"chara_card_v2", ...} 或 {"name": ..., "first_mes": ...}）
+    const jsonMatch = rawText.match(/\{\s*"(?:spec|data|name|char_name|first_mes|character)"/)
+    if (jsonMatch && typeof jsonMatch.index === 'number') {
+      const balanced = extractBalancedJson(rawText, jsonMatch.index)
+      if (balanced) {
+        try {
+          JSON.parse(balanced)
+          return balanced
+        } catch {
+          // 继续尝试其他片段
+        }
+      }
+    }
+    // 2. 尝试匹配 base64 编码的 chara / ccv3 负载（常见于 EXIF UserComment 或 XMP 标签）
+    const b64Matches = rawText.match(/[A-Za-z0-9+/=_-]{80,}/g) ?? []
+    for (const token of b64Matches) {
+      try {
+        const decoded = base64ToUtf8(token)
+        const trimmed = decoded.trim()
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+          const obj = JSON.parse(trimmed) as Record<string, unknown>
+          if (obj && typeof obj === 'object' && ('spec' in obj || 'data' in obj || 'name' in obj || 'first_mes' in obj)) {
+            return trimmed
+          }
+        }
+      } catch {
+        // 忽略非目标 base64
+      }
+    }
+  }
+
+  throw new Error('该 WebP 图片中未找到角色卡元数据（EXIF / XMP / chara）')
+}
+
 function extractPngChunks(bytes: Uint8Array): PngChunk[] {
   if (!isPngBytes(bytes)) {
     throw new Error('不是有效的 PNG 图片文件')

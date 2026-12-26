@@ -8,6 +8,38 @@
   padding: var(--sat) var(--sar) var(--sab) var(--sal);
 }
 
+/* 桌面端左侧边栏平滑滑入滑出容器（零内容抖动 + 弹性缓动） */
+.siderShell {
+  width: 260px;
+  height: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+  opacity: 1;
+  border-right: 1px solid var(--border-subtle);
+  transition:
+    width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
+    border-color 0.22s ease;
+  will-change: width, opacity;
+}
+
+.siderShell > aside {
+  transform: translateX(0);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.siderShellCollapsed {
+  width: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+
+.siderShellCollapsed > aside {
+  transform: translateX(-18px);
+}
+
 .main {
   flex: 1;
   min-width: 0;

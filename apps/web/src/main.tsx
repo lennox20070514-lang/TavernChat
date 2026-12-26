@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import './app/theme.css'
 import './app/global.css'
 import { App } from './app/App.tsx'
+import { ErrorBoundary } from './components/base/ErrorBoundary.tsx'
 
 // 仅在 HTTPS / localhost 网页端（含 iOS Safari PWA）注册离线壳 Service Worker，
 // Android 原生 Capacitor 与 Electron 桌面端 app:// 协议不注册。
@@ -27,6 +28,8 @@ if (!Capacitor.isNativePlatform() && !window.tavernDesktop?.isDesktop) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>
 )

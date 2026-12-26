@@ -20,12 +20,15 @@ import {
   exportWorldToSillyTavernJson,
   extractCompactionSummary,
   findActiveCheckpoint,
+  generateLicenseKeyPair,
   importSillyTavernCharacterPng,
   importSillyTavernWorldJson,
+  isValidEmailFormat,
   mergeSyncSnapshots,
   normalizeChubCharacterPayload,
   normalizeChubLorebookPayload,
   normalizeChubPresetPayload,
+  normalizeRedeemCode,
   parseMarketManifest,
   parseSillyTavernGroupJson,
   parseSyncSnapshot,
@@ -33,10 +36,18 @@ import {
   readCharacterJsonFromPng,
   resolveCompactionBudget,
   scanWorldInfo,
+  signLicensePayload,
   smartImportFile,
   stripLeadingSpeakerPrefix,
   substituteMacros,
+  verifySignedLicenseCertificate,
   BUILTIN_MARKET_PLUGINS,
+  CURATED_OFFICIAL_CATALOG,
+  getCuratedOfficialCardPayload,
+  normalizePygmalionCharacterPayload,
+  normalizeWyvernCharacterPayload,
+  normalizeWyvernLorebookPayload,
+  smartImportFileBatch,
   type ChatMessage,
   type ChatSession,
   type ContextCheckpoint,
@@ -1071,4 +1082,198 @@ test('Forward/backward compatibility: unknown future snapshot fields and binary 
   if (importedCardJson.kind === 'character') {
     assert.equal(importedCardJson.bundle.character.name, 'BinaryCardExt')
   }
+})
+
+test('License ES256 certificate signing, offline verification, tampering rejection, and code normalization', async () => {
+  assert.equal(normalizeRedeemCode('  tc 2345 6789 abcd '), 'TC-2345-6789-ABCD')
+  assert.equal(normalizeRedeemCode('23456789abcd'), 'TC-2345-6789-ABCD')
+  assert.equal(normalizeRedeemCode('APP23456789ABCD'), 'APP-2345-6789-ABCD')
+  assert.equal(isValidEmailFormat('player@example.com'), true)
+  assert.equal(isValidEmailFormat('not-an-email'), false)
+
+  const { publicKeyJwk, privateKeyJwk } = await generateLicenseKeyPair()
+  const now = 1_760_000_000_000
+  const cert = await signLicensePayload(
+    {
+      v: 1,
+      appId: 'tavernchat',
+      userId: 'usr_1',
+      email: 'player@example.com',
+      deviceId: 'dev_1',
+      deviceKey: 'dk_abc123',
+      tier: 'pro',
+      plan: 'lifetime',
+      issuedAt: now,
+      expiresAt: null,
+      offlineValidUntil: now + 30 * 24 * 60 * 60 * 1000,
+    },
+    privateKeyJwk
+  )
+
+  const verified = await verifySignedLicenseCertificate(cert, publicKeyJwk, {
+    now: now + 1000,
+    expectedAppId: 'tavernchat',
+    expectedDeviceKey: 'dk_abc123',
+  })
+  assert.equal(verified.valid, true)
+  if (verified.valid) {
+    assert.equal(verified.isPro, true)
+    assert.equal(verified.payload.plan, 'lifetime')
+  }
+
+  // 设备不匹配应拒绝
+  const wrongDevice = await verifySignedLicenseCertificate(cert, publicKeyJwk, {
+    now: now + 1000,
+    expectedAppId: 'tavernchat',
+    expectedDeviceKey: 'dk_other',
+  })
+  assert.equal(wrongDevice.valid, false)
+
+  // 超过离线宽限期应拒绝
+  const expiredOffline = await verifySignedLicenseCertificate(cert, publicKeyJwk, {
+    now: now + 31 * 24 * 60 * 60 * 1000,
+    expectedAppId: 'tavernchat',
+    expectedDeviceKey: 'dk_abc123',
+  })
+  assert.equal(expiredOffline.valid, false)
+
+  // 篡改 payload 签名校验必须失败
+  const tampered = {
+    ...cert,
+    payload: cert.payload.slice(0, -2) + (cert.payload.endsWith('AA') ? 'BB' : 'AA'),
+  }
+  const tamperedResult = await verifySignedLicenseCertificate(tampered, publicKeyJwk, {
+    now: now + 1000,
+  })
+  assert.equal(tamperedResult.valid, false)
+})
+
+function buildMinimalWebpWithChunk(fourCc: string, payload: Uint8Array): Uint8Array {
+  const paddedLen = payload.length + (payload.length % 2)
+  const totalLen = 12 + 8 + paddedLen
+  const buf = new Uint8Array(totalLen)
+  const view = new DataView(buf.buffer)
+  // RIFF....WEBP
+  buf.set(Buffer.from('RIFF', 'ascii'), 0)
+  view.setUint32(4, totalLen - 8, true)
+  buf.set(Buffer.from('WEBP', 'ascii'), 8)
+  buf.set(Buffer.from(fourCc.slice(0, 4), 'ascii'), 12)
+  view.setUint32(16, payload.length, true)
+  buf.set(payload, 20)
+  return buf
+}
+
+test('Curated official catalog, Wyvern/Pygmalion normalizers, WebP, Markdown, and multi-card ZIP batch import', () => {
+  // 1. 官方精选目录完整性与一键解析
+  assert.ok(CURATED_OFFICIAL_CATALOG.length >= 12)
+  for (const entry of CURATED_OFFICIAL_CATALOG) {
+    const payload = getCuratedOfficialCardPayload(entry.card.id)
+    assert.ok(payload, `missing payload for ${entry.card.id}`)
+    const imported = smartImportFile(entry.card.fileName, JSON.stringify(payload))
+    assert.equal(imported.kind, entry.card.kind)
+  }
+
+  // 2. Wyvern 角色卡与世界书规范化
+  const wyvChar = normalizeWyvernCharacterPayload({
+    name: '雾港侦探',
+    tagline: '雨夜执伞人',
+    description: '身穿灰呢风衣的私家侦探。',
+    personality: '敏锐、克制',
+    first_mes: '「门没锁，进来吧。」',
+    alternate_greetings: ['「桌上的咖啡还是热的。」'],
+    pre_history_instructions: '保持冷硬派推理叙事风格。',
+    creator: { displayName: 'WyvernAuthor' },
+    tags: ['Mystery', 'Detective'],
+    avatar: 'https://imagedelivery.net/demo/avatar.webp',
+    lorebooks: [
+      {
+        name: '雾港档案',
+        entries: [{ name: '钟楼', keys: ['钟楼'], content: '每逢大雾停摆。', enabled: true }],
+      },
+    ],
+  })
+  const importedWyv = smartImportFile('detective.json', JSON.stringify(wyvChar))
+  assert.equal(importedWyv.kind, 'character')
+  assert.equal(importedWyv.bundle.character.name, '雾港侦探')
+  assert.equal(importedWyv.bundle.character.avatar, 'https://imagedelivery.net/demo/avatar.webp')
+  assert.equal(importedWyv.bundle.embeddedWorld?.payload.entries.length, 1)
+
+  const wyvLore = normalizeWyvernLorebookPayload({
+    name: '海港秘闻',
+    entries: [{ name: '灯塔', keys: ['灯塔'], content: '深夜会自动熄灭。', enabled: true }],
+  })
+  const importedWyvLore = smartImportFile('lore.json', JSON.stringify(wyvLore))
+  assert.equal(importedWyvLore.kind, 'world')
+  assert.equal(importedWyvLore.world.payload.entries[0]?.name, '灯塔')
+
+  // 3. Pygmalion V2 导出格式规范化
+  const pygPayload = normalizePygmalionCharacterPayload(
+    {
+      character: {
+        spec: 'chara_card_v2',
+        spec_version: '2.0',
+        data: { name: '星港领航员', first_mes: '航线已校准。', description: '穿梭深空的领航员。' },
+      },
+    },
+    'Fallback',
+    'https://assets.pygmalion.chat/demo.png'
+  )
+  const importedPyg = smartImportFile('navigator.json', JSON.stringify(pygPayload))
+  assert.equal(importedPyg.kind, 'character')
+  assert.equal(importedPyg.bundle.character.name, '星港领航员')
+  assert.equal(importedPyg.bundle.character.avatar, 'https://assets.pygmalion.chat/demo.png')
+
+  // 4. WebP 嵌入 SillyTavern 角色卡解析
+  const webpCardJson = JSON.stringify({
+    spec: 'chara_card_v2',
+    data: { name: 'WebP 旅人', description: '封装在 WebP EXIF 中的角色卡', first_mes: '你好！' },
+  })
+  const webpBytes = buildMinimalWebpWithChunk('EXIF', Buffer.from(`Exif\0\0${webpCardJson}`, 'utf8'))
+  const importedWebp = smartImportFile('traveler.webp', webpBytes)
+  assert.equal(importedWebp.kind, 'character')
+  assert.equal(importedWebp.bundle.character.name, 'WebP 旅人')
+
+  // 5. Markdown 设定文档转角色卡
+  const mdImport = smartImportFile(
+    '林岚.md',
+    '# 林岚\n\n一位在江南古镇修补古籍的年轻装帧师。\n\n## 开场白\n她放下手中的宣纸，抬眸一笑：「这本书你找了很久吧？」'
+  )
+  assert.equal(mdImport.kind, 'character')
+  assert.equal(mdImport.bundle.character.name, '林岚')
+  assert.ok(mdImport.bundle.character.payload.firstMessage.includes('宣纸'))
+
+  // 6. 多卡 ZIP 压缩包批量解包
+  const multiZip = buildMinimalZip([
+    {
+      name: 'pack/alpha.json',
+      data: Buffer.from(
+        JSON.stringify({ spec: 'chara_card_v2', data: { name: '打包角色甲', first_mes: '甲到场' } }),
+        'utf8'
+      ),
+      compress: true,
+    },
+    {
+      name: 'pack/beta.json',
+      data: Buffer.from(
+        JSON.stringify({ spec: 'chara_card_v2', data: { name: '打包角色乙', first_mes: '乙到场' } }),
+        'utf8'
+      ),
+      compress: true,
+    },
+    {
+      name: 'pack/world.json',
+      data: Buffer.from(
+        JSON.stringify({
+          name: '配套世界书',
+          entries: [{ name: '城邦', keys: ['城邦'], content: '浮空之城。', enabled: true }],
+        }),
+        'utf8'
+      ),
+      compress: false,
+    },
+  ])
+  const batch = smartImportFileBatch('collection.zip', multiZip)
+  assert.equal(batch.length, 3)
+  assert.equal(batch.filter((r) => r.kind === 'character').length, 2)
+  assert.equal(batch.filter((r) => r.kind === 'world').length, 1)
 })

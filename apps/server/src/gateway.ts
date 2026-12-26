@@ -400,6 +400,7 @@ export const handleMarketProxy = async (req: IncomingMessage, res: ServerRespons
 
   const rawUrl = typeof body.url === 'string' ? body.url : ''
   const as = body.as === 'bytes' ? 'bytes' : 'text'
+  const method = body.method === 'POST' ? 'POST' : 'GET'
   if (!rawUrl || rawUrl.length > 2000) {
     sendJson(res, 400, { error: '缺少有效的来源地址' })
     return
@@ -421,6 +422,10 @@ export const handleMarketProxy = async (req: IncomingMessage, res: ServerRespons
     sendJson(res, 403, { error: '该地址不属于已接入的来源' })
     return
   }
+  if (method === 'POST' && target.hostname !== 'server.pygmalion.chat') {
+    sendJson(res, 403, { error: '该来源不允许 POST 代理请求' })
+    return
+  }
   const session = plugin.auth ? await getMarketSession(plugin.id) : undefined
 
   try {
@@ -429,15 +434,18 @@ export const handleMarketProxy = async (req: IncomingMessage, res: ServerRespons
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         upstream = await fetch(target, {
+          method,
           signal: AbortSignal.timeout(35_000),
           redirect: 'error',
           headers: {
-            Accept: as === 'bytes' ? 'image/png' : 'text/html,application/json;q=0.9,*/*;q=0.8',
+            Accept: as === 'bytes' ? 'image/png,application/json;q=0.9,*/*;q=0.8' : 'text/html,application/json;q=0.9,*/*;q=0.8',
+            ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
             ...(session?.cookie ? { Cookie: session.cookie } : {}),
             ...(plugin.auth
               ? { Referer: (plugin.homepage ?? target.origin) + '/' }
               : {}),
           },
+          ...(method === 'POST' ? { body: JSON.stringify(body.body ?? {}) } : {}),
         })
         break
       } catch (err) {
@@ -479,7 +487,8 @@ export const handleMarketProxy = async (req: IncomingMessage, res: ServerRespons
     const jsonResponse =
       /application\/json|text\/json/i.test(contentType) ||
       /\.json$/i.test(target.pathname) ||
-      /^\/api\/resources\/[^/]+\/download$/i.test(target.pathname)
+      /^\/api\/resources\/[^/]+\/download$/i.test(target.pathname) ||
+      /^\/api\/export\/character\/[^/]+\/v2$/i.test(target.pathname)
     if (!jsonResponse && !/image\/png/i.test(contentType)) {
       await upstream.body.cancel()
       sendJson(res, 502, { error: '来源没有返回 PNG 或 JSON 角色卡' })

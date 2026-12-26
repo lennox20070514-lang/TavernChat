@@ -1,0 +1,25 @@
+{
+  "name": "@tavern-chat/cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TavernChat 双兼容账号验证与买断授权中心（Hono + TypeScript，支持 Node.js 本地/国内服务器与 Cloudflare Workers + D1）",
+  "scripts": {
+    "dev": "node --watch src/node.ts",
+    "start": "node src/node.ts",
+    "type": "tsc -p tsconfig.json",
+    "test": "node --test tests/*.test.ts",
+    "gen:keys": "node scripts/gen-keys.mjs",
+    "gen:codes": "node scripts/gen-codes.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "@tavern-chat/core": "workspace:*",
+    "hono": "^4.7.10"
+  },
+  "devDependencies": {
+    "@types/node": "~22.15.0",
+    "typescript": "7.0.2",
+    "wrangler": "^4.165.0"
+  }
+}

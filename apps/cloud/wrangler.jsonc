@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tavernchat-cloud",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-27",
+  "routes": [
+    {
+      "pattern": "auth.13022912.xyz",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "APP_ID": "tavernchat",
+    "MAX_DEVICES_PER_USER": "5",
+    "OFFLINE_GRACE_DAYS": "30",
+    "CORS_ORIGINS": "*",
+    "AFDIAN_API_BASE_URL": "https://ifdian.net",
+    "AFDIAN_PRO_PLAN_IDS": "ab35b432ed5c11f1837c52540025c377",
+    "AFDIAN_MIN_AMOUNT": "9.9",
+    "MAILER_MODE": "resend",
+    "DEV_RETURN_EMAIL_CODE": "false",
+    "MAIL_FROM": "TavernChat <noreply@13022912.xyz>"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tavernchat-cloud-db",
+      "database_id": "debf599e-f30f-4592-8215-8684ca956adf"
+    }
+  ]
+}

@@ -1,9 +1,14 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import {
   BUILTIN_MARKET_PLUGINS,
+  CURATED_OFFICIAL_CATALOG,
+  getCuratedOfficialCardPayload,
   normalizeChubCharacterPayload,
   normalizeChubLorebookPayload,
   normalizeChubPresetPayload,
+  normalizePygmalionCharacterPayload,
+  normalizeWyvernCharacterPayload,
+  normalizeWyvernLorebookPayload,
   parseMarketManifest,
   readCharacterJsonFromPng,
   type MarketAuthConfig,
@@ -12,6 +17,7 @@ import {
   type MarketplacePlugin,
   type MarketResourceKind,
 } from '@tavern-chat/core'
+import { resolveCloudApiOrigin } from './account.ts'
 import { resolveGatewayOrigin } from './llm/client.ts'
 import { getMarketAuthStatus } from './marketAuth.ts'
 import { createTimeoutSignal } from '../utils/compat.ts'
@@ -59,6 +65,37 @@ const CHUB_AVATAR_BASE = 'https://avatars.charhub.io/avatars'
 const CHUB_BLOCKED_TOPICS = /(nsfw|18\+|erotic|smut|fetish|gore|lewd|hentai|bdsm|noncon|yandere)/i
 const CHUB_PLUGIN_IDS = new Set(['chub-ai', 'chub-zh', 'chub-rpg'])
 
+const WYVERN_API_BASE = 'https://api.wyvern.chat'
+const PYGMALION_SEARCH_URL =
+  'https://server.pygmalion.chat/galatea.v1.PublicCharacterService/CharacterSearch'
+const PYGMALION_EXPORT_BASE = 'https://server.pygmalion.chat/api/export/character'
+
+const PROXYABLE_IMAGE_HOSTS = new Set([
+  'images.xstavern.com',
+  'imagedelivery.net',
+  'assets.pygmalion.chat',
+  'avatars.charhub.io',
+  'bae.ppl.studio',
+])
+
+const resolveMarketCoverUrl = (
+  rawUrl: string | undefined,
+  gateway?: string | null
+): string | undefined => {
+  if (!rawUrl || !rawUrl.startsWith('https://')) return undefined
+  if (Capacitor.isNativePlatform()) return rawUrl
+  try {
+    const host = new URL(rawUrl).hostname
+    if (!PROXYABLE_IMAGE_HOSTS.has(host)) return rawUrl
+  } catch {
+    return rawUrl
+  }
+  const origin = gateway !== undefined && gateway !== null ? gateway : resolveCloudApiOrigin()
+  return origin ? `${origin}/api/v1/market/image?url=${encodeURIComponent(rawUrl)}` : rawUrl
+}
+
+const wyvernPayloadCache = new Map<string, unknown>()
+
 const looksLikePng = (bytes: Uint8Array): boolean =>
   bytes.length > 8 &&
   bytes[0] === 0x89 &&
@@ -100,6 +137,7 @@ export function invalidateMarketCache(pluginId?: string): void {
     cardsCache.delete(pluginId)
   } else {
     cardsCache.clear()
+    wyvernPayloadCache.clear()
   }
   pixelSearchCache.clear()
 }
@@ -107,10 +145,10 @@ export function invalidateMarketCache(pluginId?: string): void {
 const friendlyError = (err: unknown): string => {
   const message = err instanceof Error ? err.message : String(err)
   if (/HTTP 402|402/i.test(message)) {
-    return '站方返回 HTTP 402：该卡片在像素酒馆需要积分/VIP 或免费额度已用完。建议切换到免登录开源来源（如 Chub.ai 精选/中文/奇幻库）直接下载。'
+    return '站方返回 HTTP 402：该卡片在像素酒馆需要积分/VIP 或免费额度已用完。建议切换到官方精选、WyvernChat、Pygmalion 或 Chub.ai 免费直装。'
   }
   if (/Failed to fetch|NetworkError|Load failed|CORS|跨域/i.test(message)) {
-    return '该来源没有开放跨域访问。请使用桌面端/安卓端，或在设置中连接本地主机。'
+    return '来源暂时无法直连，请稍后重试或切换其他卡牌源。'
   }
   if (/timeout|timed out|aborted|fetch failed|Connect Timeout/i.test(message)) {
     return '来源响应超时或连接失败，请稍后重试。'
@@ -164,25 +202,44 @@ const toBytes = (data: unknown): Uint8Array => {
 const acceptFor = (mode: FetchMode): string =>
   mode === 'bytes' ? 'image/png' : 'text/html,application/json;q=0.9,*/*;q=0.8'
 
-const nativeGet = async (
+type RequestOptions = {
+  method?: 'GET' | 'POST'
+  body?: unknown
+}
+
+const nativeRequest = async (
   url: string,
   mode: FetchMode,
-  cookie?: string
+  cookie?: string,
+  options?: RequestOptions
 ): Promise<string | Uint8Array> => {
-  const response = await CapacitorHttp.get({
-    url,
-    responseType: mode === 'bytes' ? 'arraybuffer' : 'text',
-    connectTimeout: 60_000,
-    readTimeout: 60_000,
-    disableRedirects: true,
-    headers: {
-      Accept: acceptFor(mode),
-      ...(cookie ? { Cookie: cookie } : {}),
-      ...(url.startsWith('https://chat.xstavern.com/')
-        ? { Referer: 'https://chat.xstavern.com/', Origin: 'https://chat.xstavern.com' }
-        : {}),
-    },
-  })
+  const isPost = options?.method === 'POST'
+  const commonHeaders: Record<string, string> = {
+    Accept: acceptFor(mode),
+    ...(isPost ? { 'Content-Type': 'application/json' } : {}),
+    ...(cookie ? { Cookie: cookie } : {}),
+    ...(url.startsWith('https://chat.xstavern.com/')
+      ? { Referer: 'https://chat.xstavern.com/', Origin: 'https://chat.xstavern.com' }
+      : {}),
+  }
+  const response = isPost
+    ? await CapacitorHttp.post({
+        url,
+        data: options?.body ?? {},
+        responseType: mode === 'bytes' ? 'arraybuffer' : 'text',
+        connectTimeout: 60_000,
+        readTimeout: 60_000,
+        disableRedirects: true,
+        headers: commonHeaders,
+      })
+    : await CapacitorHttp.get({
+        url,
+        responseType: mode === 'bytes' ? 'arraybuffer' : 'text',
+        connectTimeout: 60_000,
+        readTimeout: 60_000,
+        disableRedirects: true,
+        headers: commonHeaders,
+      })
   if (response.status < 200 || response.status >= 300) {
     throw new Error('来源返回 HTTP ' + response.status)
   }
@@ -195,18 +252,23 @@ const nativeGet = async (
   return JSON.stringify(response.data ?? '')
 }
 
-const gatewayGet = async (
+const gatewayRequest = async (
   gateway: string,
   url: string,
-  mode: FetchMode
+  mode: FetchMode,
+  options?: RequestOptions
 ): Promise<string | Uint8Array> => {
-  const timeout = createTimeoutSignal(120_000)
+  const timeout = createTimeoutSignal(60_000)
   let response: Response
   try {
     response = await fetch(gateway + '/api/v1/market/proxy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, as: mode }),
+      body: JSON.stringify({
+        url,
+        as: mode,
+        ...(options?.method === 'POST' ? { method: 'POST', body: options.body ?? {} } : {}),
+      }),
       signal: timeout.signal,
     })
   } finally {
@@ -229,11 +291,21 @@ const gatewayGet = async (
   return data.text
 }
 
-const directGet = async (url: string, mode: FetchMode): Promise<string | Uint8Array> => {
-  const timeout = createTimeoutSignal(60_000)
+const directRequest = async (
+  url: string,
+  mode: FetchMode,
+  options?: RequestOptions
+): Promise<string | Uint8Array> => {
+  const timeout = createTimeoutSignal(45_000)
+  const isPost = options?.method === 'POST'
   try {
     const response = await fetch(url, {
-      headers: { Accept: acceptFor(mode) },
+      method: isPost ? 'POST' : 'GET',
+      headers: {
+        Accept: acceptFor(mode),
+        ...(isPost ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(isPost ? { body: JSON.stringify(options?.body ?? {}) } : {}),
       signal: timeout.signal,
       redirect: 'follow',
     })
@@ -249,14 +321,15 @@ const requestSource = async (
   mode: FetchMode,
   allowGateway: boolean,
   customOrigin?: string,
-  cookie?: string
+  cookie?: string,
+  options?: RequestOptions
 ): Promise<string | Uint8Array> => {
   try {
     if (Capacitor.isNativePlatform()) {
       let lastError: unknown
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          return await nativeGet(url, mode, cookie)
+          return await nativeRequest(url, mode, cookie, options)
         } catch (err) {
           lastError = err
         }
@@ -265,9 +338,20 @@ const requestSource = async (
     }
     if (allowGateway) {
       const gateway = await resolveGatewayOrigin(customOrigin)
-      if (gateway !== null) return await gatewayGet(gateway, url, mode)
+      if (gateway !== null) return await gatewayRequest(gateway, url, mode, options)
+      const cloudOrigin = resolveCloudApiOrigin()
+      if (cloudOrigin) return await gatewayRequest(cloudOrigin, url, mode, options)
     }
-    return await directGet(url, mode)
+    try {
+      return await directRequest(url, mode, options)
+    } catch (directErr) {
+      // 如果直连遇到网络波动或跨域失败，自动通过官方边缘节点代理重试
+      const cloudOrigin = resolveCloudApiOrigin()
+      if (cloudOrigin) {
+        return await gatewayRequest(cloudOrigin, url, mode, options)
+      }
+      throw directErr
+    }
   } catch (err) {
     throw new Error(friendlyError(err))
   }
@@ -277,9 +361,10 @@ const requestText = async (
   url: string,
   allowGateway: boolean,
   customOrigin?: string,
-  cookie?: string
+  cookie?: string,
+  options?: RequestOptions
 ): Promise<string> => {
-  const value = await requestSource(url, 'text', allowGateway, customOrigin, cookie)
+  const value = await requestSource(url, 'text', allowGateway, customOrigin, cookie, options)
   return typeof value === 'string' ? value : new TextDecoder().decode(value)
 }
 
@@ -287,9 +372,10 @@ const requestBytes = async (
   url: string,
   allowGateway: boolean,
   customOrigin?: string,
-  cookie?: string
+  cookie?: string,
+  options?: RequestOptions
 ): Promise<Uint8Array> => {
-  const value = await requestSource(url, 'bytes', allowGateway, customOrigin, cookie)
+  const value = await requestSource(url, 'bytes', allowGateway, customOrigin, cookie, options)
   return typeof value === 'string' ? new TextEncoder().encode(value) : value
 }
 
@@ -340,7 +426,7 @@ const parseBae = (plugin: MarketplacePlugin, html: string): MarketCard[] => {
       sourceUrl: detail ? absoluteUrl(detail.getAttribute('href') ?? '', plugin.catalogUrl) : plugin.catalogUrl,
       downloadUrl,
       coverUrl: cover?.getAttribute('src')
-        ? absoluteUrl(cover.getAttribute('src') ?? '', plugin.catalogUrl)
+        ? resolveMarketCoverUrl(absoluteUrl(cover.getAttribute('src') ?? '', plugin.catalogUrl))
         : undefined,
       fileName,
       tags: [],
@@ -400,9 +486,7 @@ const mapPixelCard = (
     downloadUrl: `${PIXEL_TAVERN_API}?action=download&format=json&slug=${encodeURIComponent(slug)}`,
     coverUrl:
       typeof raw.preview_url === 'string' && raw.preview_url
-        ? gateway !== null
-          ? gateway + '/api/v1/market/image?url=' + encodeURIComponent(raw.preview_url)
-          : raw.preview_url
+        ? resolveMarketCoverUrl(raw.preview_url, gateway)
         : undefined,
     fileName: slug + '.json',
     tags,
@@ -601,7 +685,10 @@ const parseChubNodes = (
     const baseName = cleanSlug.split('/').pop() || name
     const fileSlug = baseName.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/g, '_') || 'card'
     const avatarUrl =
-      typeof raw.avatar_url === 'string' && raw.avatar_url.startsWith('https://')
+      kind !== 'rule' &&
+      typeof raw.avatar_url === 'string' &&
+      raw.avatar_url.startsWith('https://') &&
+      !raw.avatar_url.includes('/avatars/presets/')
         ? raw.avatar_url
         : undefined
     const maxResUrl =
@@ -629,7 +716,7 @@ const parseChubNodes = (
       kind,
       sourceUrl: `https://chub.ai/${sourcePathPrefix}/${cleanSlug}`,
       downloadUrl,
-      coverUrl: avatarUrl,
+      coverUrl: resolveMarketCoverUrl(avatarUrl),
       fileName: kind === 'character' ? `${fileSlug}.png` : `${fileSlug}.json`,
       tags: topics,
       license: '以站点与作者卡片说明为准',
@@ -730,15 +817,221 @@ const loadChubCards = async (
   return cards
 }
 
+const parseWyvernResults = (
+  plugin: MarketplacePlugin,
+  text: string,
+  kind: 'character' | 'world'
+): MarketCard[] => {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return []
+  }
+  const results = isRecord(data) && Array.isArray(data.results) ? data.results : []
+  const cards: MarketCard[] = []
+  for (const raw of results) {
+    if (!isRecord(raw)) continue
+    const rating = typeof raw.rating === 'string' ? raw.rating.toLowerCase() : 'none'
+    if (rating !== 'none' && rating !== 'sfw' && rating !== '') continue
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    if (!id || !name) continue
+
+    const tags = Array.isArray(raw.tags)
+      ? raw.tags.filter((t): t is string => typeof t === 'string').slice(0, 12)
+      : []
+    const tagline = typeof raw.tagline === 'string' ? raw.tagline.trim() : ''
+    const description = typeof raw.description === 'string' ? raw.description.trim() : ''
+    const creatorNotes = typeof raw.creator_notes === 'string' ? raw.creator_notes.trim() : ''
+    if (isBlockedMarketContent(name, tagline, description, creatorNotes, tags.join(' '))) {
+      continue
+    }
+
+    const creator =
+      isRecord(raw.creator) && typeof raw.creator.displayName === 'string' && raw.creator.displayName.trim()
+        ? raw.creator.displayName.trim()
+        : 'Wyvern 创作者'
+    const stats = isRecord(raw.statistics_record) ? raw.statistics_record : undefined
+    const chats = stats && typeof stats.chats === 'number' ? stats.chats : undefined
+    const views = stats && typeof stats.views === 'number' ? stats.views : undefined
+    const likes = stats && typeof stats.likes === 'number' ? stats.likes : undefined
+    const coverRaw =
+      kind === 'world'
+        ? typeof raw.photoURL === 'string'
+          ? raw.photoURL
+          : undefined
+        : typeof raw.avatar === 'string'
+          ? raw.avatar
+          : undefined
+    const coverUrl = resolveMarketCoverUrl(coverRaw)
+    const cardId = `wyvern:${kind}:${id}`
+    const safeSlug = name.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/g, '_').slice(0, 48) || id
+
+    // 缓存完整原始数据，安装时零额外请求直接落盘
+    wyvernPayloadCache.set(cardId, raw)
+
+    cards.push({
+      id: cardId,
+      pluginId: plugin.id,
+      pluginName: plugin.name,
+      name,
+      description: tagline || description.slice(0, 180),
+      summary: description || creatorNotes || tagline || undefined,
+      creator,
+      kind,
+      sourceUrl:
+        kind === 'world'
+          ? `https://app.wyvern.chat/lorebooks/${encodeURIComponent(id)}`
+          : `https://app.wyvern.chat/characters/${encodeURIComponent(id)}`,
+      downloadUrl:
+        kind === 'world'
+          ? `${WYVERN_API_BASE}/lorebooks/${encodeURIComponent(id)}`
+          : `${WYVERN_API_BASE}/characters/${encodeURIComponent(id)}`,
+      coverUrl,
+      fileName: `${safeSlug}.json`,
+      tags,
+      license: plugin.license,
+      licenseUrl: plugin.homepage,
+      downloadCount: chats ?? views,
+      ratingCount: likes,
+      createdAt: typeof raw.created_at === 'string' ? raw.created_at : undefined,
+    })
+  }
+  return cards
+}
+
+const loadWyvernCards = async (
+  plugin: MarketplacePlugin,
+  customOrigin?: string,
+  page = 1,
+  query = ''
+): Promise<MarketCard[]> => {
+  const qPart = query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ''
+  const requests: Array<{ kind: 'character' | 'world'; url: string }> = [
+    {
+      kind: 'character',
+      url: `${WYVERN_API_BASE}/exploreSearch/characters?page=${page}&limit=24&rating=none&sort=popularity${qPart}`,
+    },
+  ]
+  if (page === 1) {
+    requests.push({
+      kind: 'world',
+      url: `${WYVERN_API_BASE}/exploreSearch/lorebooks?page=1&limit=12&rating=none&sort=popularity${qPart}`,
+    })
+  }
+  const settled = await runWithConcurrency(
+    requests.map((item) => () => requestText(item.url, true, customOrigin)),
+    2
+  )
+  const cards: MarketCard[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < requests.length; i += 1) {
+    const res = settled[i]
+    if (!res || res.status !== 'fulfilled') continue
+    for (const card of parseWyvernResults(plugin, res.value, requests[i]!.kind)) {
+      if (seen.has(card.id)) continue
+      seen.add(card.id)
+      cards.push(card)
+    }
+  }
+  if (cards.length === 0 && !query.trim()) {
+    const reason = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected')?.reason
+    throw new Error(reason ? friendlyError(reason) : 'WyvernChat 暂时没有返回可浏览的卡片')
+  }
+  return cards
+}
+
+const loadPygmalionCards = async (
+  plugin: MarketplacePlugin,
+  customOrigin?: string,
+  page = 1,
+  query = ''
+): Promise<MarketCard[]> => {
+  const text = await requestText(PYGMALION_SEARCH_URL, true, customOrigin, undefined, {
+    method: 'POST',
+    body: {
+      query: query.trim(),
+      pageSize: 24,
+      page,
+      orderBy: 'ORDER_BY_MOST_POPULAR',
+      includeSensitive: false,
+    },
+  })
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return []
+  }
+  const items = isRecord(data) && Array.isArray(data.characters) ? data.characters : []
+  const cards: MarketCard[] = []
+  for (const raw of items) {
+    if (!isRecord(raw) || raw.isSensitive === true) continue
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    const name = typeof raw.displayName === 'string' ? raw.displayName.trim() : ''
+    if (!id || !name) continue
+    const description = typeof raw.description === 'string' ? raw.description.trim() : ''
+    const tags = Array.isArray(raw.tags)
+      ? raw.tags.filter((t): t is string => typeof t === 'string').slice(0, 12)
+      : []
+    if (isBlockedMarketContent(name, description, tags.join(' '))) continue
+
+    const creator =
+      isRecord(raw.owner) && typeof raw.owner.displayName === 'string' && raw.owner.displayName.trim()
+        ? raw.owner.displayName.trim()
+        : isRecord(raw.owner) && typeof raw.owner.username === 'string' && raw.owner.username.trim()
+          ? raw.owner.username.trim()
+          : 'Pygmalion 创作者'
+    const avatarUrl =
+      typeof raw.avatarUrl === 'string' && raw.avatarUrl.startsWith('https://')
+        ? raw.avatarUrl
+        : undefined
+    const safeSlug = name.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/g, '_').slice(0, 48) || id
+
+    cards.push({
+      id: `pygmalion:${id}`,
+      pluginId: plugin.id,
+      pluginName: plugin.name,
+      name,
+      description: description.slice(0, 180) || '来自 Pygmalion 开放角色库的高人气角色卡',
+      summary: description || undefined,
+      creator,
+      kind: 'character',
+      sourceUrl: `https://pygmalion.chat/character/${encodeURIComponent(id)}`,
+      downloadUrl: `${PYGMALION_EXPORT_BASE}/${encodeURIComponent(id)}/v2`,
+      coverUrl: resolveMarketCoverUrl(avatarUrl),
+      fileName: `${safeSlug}.json`,
+      tags,
+      license: plugin.license,
+      licenseUrl: plugin.homepage,
+      downloadCount:
+        typeof raw.downloads === 'number' && raw.downloads > 0
+          ? raw.downloads
+          : typeof raw.views === 'number'
+            ? raw.views
+            : undefined,
+      ratingCount: typeof raw.stars === 'number' ? raw.stars : undefined,
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
+    })
+  }
+  return cards
+}
+
 export async function loadMoreMarketCards(
   page: number,
   customOrigin?: string
 ): Promise<MarketCard[]> {
+  const wyvernPlugin = BUILTIN_MARKET_PLUGINS.find((p) => p.id === 'wyvern-ai')
+  const pygmalionPlugin = BUILTIN_MARKET_PLUGINS.find((p) => p.id === 'pygmalion-chat')
   const chubPlugins = BUILTIN_MARKET_PLUGINS.filter((p) => CHUB_PLUGIN_IDS.has(p.id))
-  const settled = await runWithConcurrency(
-    chubPlugins.map((plugin) => () => loadChubCards(plugin, customOrigin, page)),
-    2
-  )
+
+  const tasks: Array<() => Promise<MarketCard[]>> = [
+    ...(wyvernPlugin ? [() => loadWyvernCards(wyvernPlugin, customOrigin, page)] : []),
+    ...(pygmalionPlugin ? [() => loadPygmalionCards(pygmalionPlugin, customOrigin, page)] : []),
+    ...chubPlugins.map((plugin) => () => loadChubCards(plugin, customOrigin, page)),
+  ]
+  const settled = await runWithConcurrency(tasks, 3)
   const cards: MarketCard[] = []
   const seen = new Set<string>()
   for (const res of settled) {
@@ -803,6 +1096,8 @@ export async function searchMarketCards(
   const cached = pixelSearchCache.get(cacheKey)
   if (cached && cached.expiresAt > Date.now()) return cached.cards
 
+  const wyvernPlugin = BUILTIN_MARKET_PLUGINS.find((entry) => entry.id === 'wyvern-ai')
+  const pygmalionPlugin = BUILTIN_MARKET_PLUGINS.find((entry) => entry.id === 'pygmalion-chat')
   const pixelPlugin = BUILTIN_MARKET_PLUGINS.find((entry) => entry.id === 'pixel-tavern')
   const chubPlugin = BUILTIN_MARKET_PLUGINS.find((entry) => entry.id === 'chub-ai')
   const gateway = await resolveGatewayOrigin(customOrigin)
@@ -812,7 +1107,10 @@ export async function searchMarketCards(
         .catch(() => false)
     : false
 
-  const [pixelSettled, chubCardsSettled] = await Promise.allSettled([
+  const [wyvernSettled, pygmalionSettled, chubCardsSettled, pixelSettled] = await Promise.allSettled([
+    wyvernPlugin ? loadWyvernCards(wyvernPlugin, customOrigin, 1, trimmed) : Promise.resolve([]),
+    pygmalionPlugin ? loadPygmalionCards(pygmalionPlugin, customOrigin, 1, trimmed) : Promise.resolve([]),
+    chubPlugin ? searchChubCards(chubPlugin, trimmed, customOrigin) : Promise.resolve([]),
     pixelPlugin && pixelLoggedIn
       ? Promise.allSettled(
           [1, 2].map((page) =>
@@ -825,12 +1123,18 @@ export async function searchMarketCards(
           )
         ).then((settled) => collectPixelCards(pixelPlugin, settled, gateway).cards)
       : Promise.resolve([]),
-    chubPlugin ? searchChubCards(chubPlugin, trimmed, customOrigin) : Promise.resolve([]),
   ])
 
   const cards: MarketCard[] = []
-  if (pixelSettled.status === 'fulfilled') cards.push(...pixelSettled.value)
-  if (chubCardsSettled.status === 'fulfilled') cards.push(...chubCardsSettled.value)
+  const seen = new Set<string>()
+  for (const settled of [wyvernSettled, pygmalionSettled, chubCardsSettled, pixelSettled]) {
+    if (settled.status !== 'fulfilled') continue
+    for (const card of settled.value) {
+      if (seen.has(card.id)) continue
+      seen.add(card.id)
+      cards.push(card)
+    }
+  }
 
   pixelSearchCache.set(cacheKey, { expiresAt: Date.now() + CARDS_CACHE_MS, cards })
   return cards
@@ -1011,7 +1315,7 @@ export async function loadMarketCatalog(
       }
       onUpdate?.({ cards: [...cards], sources: [...sources] })
     }),
-    2
+    4
   )
 
   return { cards, sources }
@@ -1047,6 +1351,26 @@ export async function loadMarketCards(
 
   const definition = BUILTIN_MARKET_PLUGINS.find((entry) => entry.id === plugin.id)
 
+  if (plugin.id === 'tavern-official') {
+    const cards = CURATED_OFFICIAL_CATALOG.map((entry) => entry.card)
+    cardsCache.set(cachedKey, { expiresAt: Date.now() + 24 * 60 * 60 * 1000, cards })
+    return cards
+  }
+
+  if (plugin.id === 'wyvern-ai') {
+    if (!definition) throw new Error('WyvernChat 来源配置缺失')
+    const cards = await loadWyvernCards(definition, customOrigin, 1)
+    cardsCache.set(cachedKey, { expiresAt: Date.now() + CARDS_CACHE_MS, cards })
+    return cards
+  }
+
+  if (plugin.id === 'pygmalion-chat') {
+    if (!definition) throw new Error('Pygmalion 来源配置缺失')
+    const cards = await loadPygmalionCards(definition, customOrigin, 1)
+    cardsCache.set(cachedKey, { expiresAt: Date.now() + CARDS_CACHE_MS, cards })
+    return cards
+  }
+
   if (plugin.id === 'pixel-tavern') {
     if (!definition) throw new Error('像素酒馆来源配置缺失')
     const cards = await loadPixelTavernCards(definition, customOrigin)
@@ -1076,6 +1400,32 @@ export async function downloadMarketCard(
   builtin: boolean,
   customOrigin?: string
 ): Promise<Uint8Array> {
+  if (card.pluginId === 'tavern-official') {
+    const payload = getCuratedOfficialCardPayload(card.id)
+    if (!payload) throw new Error('找不到该官方精选卡片数据')
+    return new TextEncoder().encode(JSON.stringify(payload))
+  }
+
+  if (card.pluginId === 'wyvern-ai') {
+    let raw = wyvernPayloadCache.get(card.id)
+    if (!raw) {
+      const text = await requestText(card.downloadUrl, true, customOrigin)
+      raw = JSON.parse(text)
+    }
+    const normalized =
+      card.kind === 'world'
+        ? normalizeWyvernLorebookPayload(raw, card.name)
+        : normalizeWyvernCharacterPayload(raw, card.name)
+    return new TextEncoder().encode(JSON.stringify(normalized))
+  }
+
+  if (card.pluginId === 'pygmalion-chat') {
+    const text = await requestText(card.downloadUrl, true, customOrigin)
+    const parsed: unknown = JSON.parse(text)
+    const normalized = normalizePygmalionCharacterPayload(parsed, card.name, card.coverUrl)
+    return new TextEncoder().encode(JSON.stringify(normalized))
+  }
+
   if (CHUB_PLUGIN_IDS.has(card.pluginId)) {
     if (card.kind === 'world' || card.kind === 'rule') {
       const jsonText = await requestText(card.downloadUrl, false, customOrigin)

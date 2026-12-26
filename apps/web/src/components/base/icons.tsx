@@ -229,3 +229,57 @@ export const IconDevices = ({ size = 16, ...p }: IconProps) => (
     <rect x="16" y="9" width="6" height="11" rx="1.5" />
   </svg>
 )
+
+export const IconShieldCheck = ({ size = 16, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6l7-3z" />
+    <path d="M9 12l2 2 4-4" />
+  </svg>
+)
+
+export const IconKey = ({ size = 16, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <circle cx="8" cy="15" r="4" />
+    <path d="M10.85 12.15L19 4" />
+    <path d="M18 5l2 2" />
+    <path d="M15 8l2 2" />
+  </svg>
+)
+
+export const IconLock = ({ size = 15, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </svg>
+)
+
+export const IconLogOut = ({ size = 15, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <path d="M16 17l5-5-5-5" />
+    <path d="M21 12H9" />
+  </svg>
+)
+
+export const IconExternalLink = ({ size = 14, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M15 3h6v6" />
+    <path d="M10 14L21 3" />
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  </svg>
+)
+
+export const IconBranch = ({ size = 14, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="18" cy="6" r="2.5" />
+    <circle cx="6" cy="18" r="2.5" />
+    <path d="M6 8.5v7M18 8.5c0 4-3 5.5-12 5.5" />
+  </svg>
+)
+
+export const IconArrowDown = ({ size = 15, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M12 5v14M5 12l7 7 7-7" />
+  </svg>
+)

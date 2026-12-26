@@ -5,6 +5,10 @@ const children = [
     stdio: 'inherit',
     shell: true,
   }),
+  spawn('corepack', ['pnpm', '--filter', '@tavern-chat/cloud', 'dev'], {
+    stdio: 'inherit',
+    shell: true,
+  }),
   spawn('corepack', ['pnpm', '--filter', '@tavern-chat/web', 'dev'], {
     stdio: 'inherit',
     shell: true,

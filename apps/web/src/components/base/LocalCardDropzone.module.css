@@ -1,0 +1,71 @@
+.zone {
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--border-default);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.14s ease;
+}
+
+.zoneCompact {
+  padding: 11px 14px;
+  gap: 11px;
+}
+
+.zone:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.zoneActive {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: scale(0.995);
+}
+
+.zoneBusy {
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.iconWrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
+}
+
+.zoneCompact .iconWrap {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.formats {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}

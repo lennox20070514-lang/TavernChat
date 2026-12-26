@@ -98,14 +98,14 @@ const genRes = spawnSync(process.execPath, [manifestScript], {
   env: {
     ...process.env,
     TAVERN_VERSION_NAME: version,
-    TAVERN_VERSION_CODE: process.env.TAVERN_VERSION_CODE || '1',
+    TAVERN_VERSION_CODE: process.env.TAVERN_VERSION_CODE || '2',
     RELEASE_TAG: `v${version}`,
     GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY || 'lennox20070514-lang/TavernChat',
     APK_FILE_NAME: androidAssetName,
     TAVERN_UPDATE_MIRROR_PREFIX: process.env.TAVERN_UPDATE_MIRROR_PREFIX || 'https://gh-proxy.org/',
     RELEASE_CHANGELOG:
       process.env.RELEASE_CHANGELOG ||
-      `TavernChat v${version} 首个正式版：支持 DeepSeek / 中转站、本地角色卡与世界书蓝绿灯、多角色随机轮流与拌嘴群聊、卡牌市场多维筛选、以及手机与电脑局域网双向同步。`,
+      `TavernChat v${version}：全新经典蓝极简工作台、交互式空屏引导与一键开聊画廊、内置多源卡牌市场（220+ 精选与开源卡 + 边缘图床代理）、全格式卡牌导入（PNG/WebP/CHARX/ZIP/MD）、多开场白 Swipe 切换、消息与会话删除 8 秒撤销、连接延迟诊断与本地存储健康看板。`,
     OUT_MANIFEST_PATH: path.join(dirGitHub, 'latest.json'),
   },
 })

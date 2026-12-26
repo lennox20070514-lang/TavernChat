@@ -131,3 +131,42 @@ export class IndexedDbStorageAdapter implements StorageAdapter {
 }
 
 export const storage = new IndexedDbStorageAdapter()
+
+export type LocalStorageHealth = {
+  persisted: boolean | null
+  usageBytes: number | null
+  quotaBytes: number | null
+}
+
+/**
+ * 向浏览器申请持久本地存储保护（降低 Safari / 移动端长期闲置清理 IndexedDB 的风险）
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false
+    const already = await navigator.storage.persisted?.()
+    if (already) return true
+    return await navigator.storage.persist()
+  } catch {
+    return false
+  }
+}
+
+export async function inspectLocalStorageHealth(): Promise<LocalStorageHealth> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage) {
+      return { persisted: null, usageBytes: null, quotaBytes: null }
+    }
+    const [persisted, estimate] = await Promise.all([
+      navigator.storage.persisted?.().catch(() => null) ?? Promise.resolve(null),
+      navigator.storage.estimate?.().catch(() => null) ?? Promise.resolve(null),
+    ])
+    return {
+      persisted: typeof persisted === 'boolean' ? persisted : null,
+      usageBytes: typeof estimate?.usage === 'number' ? estimate.usage : null,
+      quotaBytes: typeof estimate?.quota === 'number' ? estimate.quota : null,
+    }
+  } catch {
+    return { persisted: null, usageBytes: null, quotaBytes: null }
+  }
+}

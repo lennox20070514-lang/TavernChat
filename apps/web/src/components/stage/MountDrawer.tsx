@@ -1,3 +1,20 @@
+import {
+  DndContext,
+  PointerSensor,
+  KeyboardSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -99,6 +116,120 @@ const KindIcon = ({ kind }: { kind: ComponentKind }) => {
   }
 }
 
+type SortableRosterRowProps = {
+  mount: MountedComponent
+  char: CharacterComponent
+  idx: number
+  total: number
+  hideMuted: boolean
+  showTalkativeness: boolean
+  onMove: (delta: -1 | 1) => void
+  onToggleMute: () => void
+  onChangeTalk: (val: number) => void
+}
+
+const SortableRosterRow = ({
+  mount,
+  char,
+  idx,
+  total,
+  hideMuted,
+  showTalkativeness,
+  onMove,
+  onToggleMute,
+  onChangeTalk,
+}: SortableRosterRowProps) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: char.id,
+  })
+  const isMuted = Boolean(mount.muted)
+  const talkPct = mount.talkativeness ?? 60
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
+      className={clsx(
+        styles.rosterItem,
+        isMuted && styles.rosterItemMuted,
+        isDragging && styles.rosterItemDragging
+      )}
+    >
+      <div className={styles.rosterMain}>
+        <button
+          type="button"
+          className={styles.dragHandle}
+          title="拖拽调整发言顺序"
+          aria-label={`拖拽调整 ${char.name} 顺序`}
+          {...attributes}
+          {...listeners}
+        >
+          <span aria-hidden="true">⋮⋮</span>
+        </button>
+
+        <div className={styles.rosterArrows}>
+          <button
+            type="button"
+            className={styles.rosterArrowBtn}
+            disabled={idx === 0 && !hideMuted}
+            title="上移顺序"
+            aria-label={`上移 ${char.name}`}
+            onClick={() => onMove(-1)}
+          >
+            <IconChevronUp size={11} />
+          </button>
+          <button
+            type="button"
+            className={styles.rosterArrowBtn}
+            disabled={idx === total - 1 && !hideMuted}
+            title="下移顺序"
+            aria-label={`下移 ${char.name}`}
+            onClick={() => onMove(1)}
+          >
+            <IconChevronDown size={11} />
+          </button>
+        </div>
+
+        {char.avatar ? (
+          <img className={styles.rosterAvatar} src={char.avatar} alt="" />
+        ) : (
+          <span className={styles.rosterAvatar}>{char.name.slice(0, 1)}</span>
+        )}
+
+        <span className={styles.rosterName}>{char.name}</span>
+
+        <button
+          type="button"
+          className={clsx(styles.muteChip, isMuted && styles.muteChipOn)}
+          title={isMuted ? '取消静音，恢复参与接话' : '静音此角色（暂不参与自动轮流）'}
+          onClick={onToggleMute}
+        >
+          {isMuted ? '已静音' : '发言中'}
+        </button>
+      </div>
+
+      {showTalkativeness ? (
+        <div className={styles.talkRow}>
+          <span className={styles.talkLabel}>话痨度</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={10}
+            value={talkPct}
+            className={styles.talkSlider}
+            onChange={(e) => onChangeTalk(Number(e.target.value))}
+          />
+          <span className={styles.talkVal}>{talkPct}%</span>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 const DrawerContent = ({ open }: { open: boolean }) => {
   const [activeKind, setActiveKind] = useState<DrawerKind>('character')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -126,7 +257,12 @@ const DrawerContent = ({ open }: { open: boolean }) => {
   const setMultiCharMode = useAppStore((s) => s.setMultiCharMode)
   const updateGroupConfig = useAppStore((s) => s.updateGroupConfig)
   const moveCharMountOrder = useAppStore((s) => s.moveCharMountOrder)
+  const reorderMounts = useAppStore((s) => s.reorderMounts)
   const updateCharMountMeta = useAppStore((s) => s.updateCharMountMeta)
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
   const setUserCharacter = useAppStore((s) => s.setUserCharacter)
   const clearContextCheckpoints = useAppStore((s) => s.clearContextCheckpoints)
   const insertCharacterGreeting = useAppStore((s) => s.insertCharacterGreeting)
@@ -177,6 +313,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
   const mountedCharCount = mountedChars.length
   const groupCfg = resolveGroupChatConfig(session)
   const activeStrategyInfo = GROUP_STRATEGIES.find((g) => g.value === session.multiCharMode)
+  void activeStrategyInfo
   const visibleRoster = groupCfg.hideMuted
     ? mountedChars.filter((item) => !item.mount.muted)
     : mountedChars
@@ -224,7 +361,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
         ref={fileRef}
         type="file"
         multiple
-        accept=".png,.json,.jsonl,.charx,.zip,.lorebook,.card"
+        accept=".png,.webp,.json,.jsonl,.charx,.zip,.lorebook,.card,.md,.txt"
         style={{ display: 'none' }}
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
@@ -352,7 +489,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
                   povAvatarFileRef.current?.click()
                 }}
               >
-                相册上传头像
+                更换头像
               </button>
               {povCharacter.avatar ? (
                 <button
@@ -364,9 +501,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
                 </button>
               ) : null}
             </div>
-          ) : (
-            <span className={styles.povHint}>以所选角色卡身份和称呼参与对话</span>
-          )}
+          ) : null}
         </div>
 
         <div className={styles.povDropdownWrap}>
@@ -438,12 +573,6 @@ const DrawerContent = ({ open }: { open: boolean }) => {
             </div>
           ) : null}
         </div>
-
-        {povCharacter ? (
-          <span className={styles.povActive}>
-            当前以「{povCharacter.name}」的身份参与对话（可在卡牌库修改头像或设定）。
-          </span>
-        ) : null}
       </div>
 
       <div className={styles.body}>
@@ -696,6 +825,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
                 <button
                   key={m.value}
                   type="button"
+                  title={m.hint}
                   className={clsx(
                     styles.modeBtn,
                     session.multiCharMode === m.value && styles.modeBtnActive
@@ -707,89 +837,47 @@ const DrawerContent = ({ open }: { open: boolean }) => {
               ))}
             </div>
 
-            <div className={styles.groupHintLine}>
-              {session.multiCharMode === 'narrator'
-                ? '当前为联合旁白体（单条叙事合写）；点击上方任意策略可切回分角独立头像互聊。'
-                : activeStrategyInfo?.hint}
-            </div>
-
-            <div className={styles.rosterList}>
-              {visibleRoster.map(({ mount, char }, idx) => {
-                const isMuted = Boolean(mount.muted)
-                const talkPct = mount.talkativeness ?? 60
-                return (
-                  <div
-                    key={char.id}
-                    className={clsx(styles.rosterItem, isMuted && styles.rosterItemMuted)}
-                  >
-                    <div className={styles.rosterMain}>
-                      <div className={styles.rosterArrows}>
-                        <button
-                          type="button"
-                          className={styles.rosterArrowBtn}
-                          disabled={idx === 0 && !groupCfg.hideMuted}
-                          title="上移顺序"
-                          aria-label={`上移 ${char.name}`}
-                          onClick={() => void moveCharMountOrder(char.id, -1)}
-                        >
-                          <IconChevronUp size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.rosterArrowBtn}
-                          disabled={idx === visibleRoster.length - 1 && !groupCfg.hideMuted}
-                          title="下移顺序"
-                          aria-label={`下移 ${char.name}`}
-                          onClick={() => void moveCharMountOrder(char.id, 1)}
-                        >
-                          <IconChevronDown size={11} />
-                        </button>
-                      </div>
-
-                      {char.avatar ? (
-                        <img className={styles.rosterAvatar} src={char.avatar} alt="" />
-                      ) : (
-                        <span className={styles.rosterAvatar}>{char.name.slice(0, 1)}</span>
-                      )}
-
-                      <span className={styles.rosterName}>{char.name}</span>
-
-                      <button
-                        type="button"
-                        className={clsx(styles.muteChip, isMuted && styles.muteChipOn)}
-                        title={isMuted ? '取消静音，恢复参与接话' : '静音此角色（暂不参与自动轮流）'}
-                        onClick={() => void updateCharMountMeta(char.id, { muted: !isMuted })}
-                      >
-                        {isMuted ? '已静音' : '发言中'}
-                      </button>
-                    </div>
-
-                    {advancedGroupOpen || session.multiCharMode === 'natural' ? (
-                      <div className={styles.talkRow}>
-                        <span className={styles.talkLabel}>话痨度</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={10}
-                          value={talkPct}
-                          className={styles.talkSlider}
-                          onChange={(e) =>
-                            void updateCharMountMeta(char.id, {
-                              talkativeness: Number(e.target.value),
-                            })
-                          }
-                        />
-                        <span className={styles.talkVal}>{talkPct}%</span>
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })}
-              {hiddenMutedCount > 0 ? (
-                <div className={styles.groupHintLine}>已隐藏 {hiddenMutedCount} 位静音角色</div>
-              ) : null}
-            </div>
+            <DndContext
+              sensors={dndSensors}
+              collisionDetection={closestCenter}
+              onDragEnd={(event: DragEndEvent) => {
+                const { active, over } = event
+                if (!over || active.id === over.id) return
+                const currentIds = mountedChars.map((item) => item.char.id)
+                const oldIdx = currentIds.indexOf(String(active.id))
+                const newIdx = currentIds.indexOf(String(over.id))
+                if (oldIdx < 0 || newIdx < 0) return
+                const reorderedIds = arrayMove(currentIds, oldIdx, newIdx)
+                void reorderMounts(reorderedIds)
+              }}
+            >
+              <SortableContext
+                items={visibleRoster.map((item) => item.char.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.rosterList}>
+                  {visibleRoster.map(({ mount, char }, idx) => (
+                    <SortableRosterRow
+                      key={char.id}
+                      mount={mount}
+                      char={char}
+                      idx={idx}
+                      total={visibleRoster.length}
+                      hideMuted={groupCfg.hideMuted}
+                      showTalkativeness={advancedGroupOpen || session.multiCharMode === 'natural'}
+                      onMove={(delta) => void moveCharMountOrder(char.id, delta)}
+                      onToggleMute={() => void updateCharMountMeta(char.id, { muted: !mount.muted })}
+                      onChangeTalk={(val) =>
+                        void updateCharMountMeta(char.id, { talkativeness: val })
+                      }
+                    />
+                  ))}
+                  {hiddenMutedCount > 0 ? (
+                    <div className={styles.groupHintLine}>已隐藏 {hiddenMutedCount} 位静音角色</div>
+                  ) : null}
+                </div>
+              </SortableContext>
+            </DndContext>
 
             {advancedGroupOpen ? (
               <div className={styles.groupAdvBox}>
@@ -816,11 +904,8 @@ const DrawerContent = ({ open }: { open: boolean }) => {
                   </div>
                 </div>
 
-                <label className={styles.advSwitchRow}>
-                  <div>
-                    <div className={styles.advSwitchTitle}>鼓励互相接茬 / 拌嘴互动</div>
-                    <div className={styles.groupHintLine}>后发言角色主动回应或反驳前一位的话</div>
-                  </div>
+                <label className={styles.advSwitchRow} title="后发言角色主动回应前一位的话">
+                  <span className={styles.advSwitchTitle}>角色互相接茬</span>
                   <input
                     type="checkbox"
                     checked={groupCfg.encourageInteraction}
@@ -831,13 +916,8 @@ const DrawerContent = ({ open }: { open: boolean }) => {
                 </label>
 
                 <div className={styles.advField}>
-                  <label className={styles.advSwitchRow}>
-                    <div>
-                      <div className={styles.advSwitchTitle}>自动续聊（Auto Mode）</div>
-                      <div className={styles.groupHintLine}>
-                        角色说完一轮自动继续互聊，你在输入框打字即暂停
-                      </div>
-                    </div>
+                  <label className={styles.advSwitchRow} title="角色自动接力互聊，打字即暂停">
+                    <span className={styles.advSwitchTitle}>自动续聊</span>
                     <input
                       type="checkbox"
                       checked={groupCfg.autoMode}
@@ -864,7 +944,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
                 </div>
 
                 <div className={styles.advField}>
-                  <span className={styles.advLabel}>卡片提示词模式（Generation Mode）</span>
+                  <span className={styles.advLabel}>提示词模式</span>
                   <div className={styles.modeGroup}>
                     {(
                       [
@@ -905,7 +985,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
 
                 {groupCfg.generationMode === 'join' && session.multiCharMode !== 'narrator' ? (
                   <div className={styles.advField}>
-                    <span className={styles.advLabel}>合并角色卡前缀（Join Prefix）</span>
+                    <span className={styles.advLabel}>合并角色前缀</span>
                     <input
                       className={styles.advInput}
                       value={groupCfg.joinPrefix ?? '### {{char}}'}
@@ -938,14 +1018,14 @@ const DrawerContent = ({ open }: { open: boolean }) => {
 
         <div className={styles.noteBox}>
           <div className={styles.sectionLabel}>
-            <span>本对话剧情便签（Author&apos;s Note）</span>
+            <span>剧情便签</span>
             <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}>
               深度 {session.authorsNoteDepth}
             </span>
           </div>
           <textarea
             className={styles.textarea}
-            placeholder="仅对当前对话生效，例如：氛围、主线方向或字数风格要求……"
+            placeholder="仅对当前对话生效（氛围、走向、文风）"
             value={session.authorsNote}
             onChange={(e) => void updateAuthorsNote(e.target.value)}
           />
@@ -954,7 +1034,7 @@ const DrawerContent = ({ open }: { open: boolean }) => {
         {session.contextCheckpoints?.length ? (
           <div className={styles.noteBox}>
             <div className={styles.sectionLabel}>
-              <span>上下文记忆</span>
+              <span>上下文记忆 · 已整理 {session.contextCheckpoints.at(-1)?.coveredRounds ?? 0} 轮</span>
               <button
                 type="button"
                 className={styles.smallBtn}
@@ -962,10 +1042,6 @@ const DrawerContent = ({ open }: { open: boolean }) => {
               >
                 清除
               </button>
-            </div>
-            <div className={styles.povHint} style={{ textAlign: 'left' }}>
-              已把 {session.contextCheckpoints.at(-1)?.coveredRounds ?? 0} 轮早期对话压缩成结构化记忆；
-              原始消息仍保留在本地。
             </div>
           </div>
         ) : null}

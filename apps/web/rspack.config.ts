@@ -26,6 +26,16 @@ const defaultUpdateManifestUrl =
 const defaultUpdateMirrorUrl =
   process.env.TAVERN_UPDATE_MIRROR_URL ||
   'https://gh-proxy.org/,https://gh-proxy.com/,https://cdn.gh-proxy.org/,https://ghproxy.net/'
+const defaultCloudApiOrigin =
+  process.env.TAVERN_CLOUD_API_ORIGIN ?? (dev ? '' : 'https://auth.13022912.xyz')
+const licensePublicKeyJwk =
+  process.env.TAVERN_LICENSE_PUBLIC_KEY_JWK ??
+  (dev
+    ? ''
+    : '{"key_ops":["verify"],"ext":true,"kty":"EC","x":"YL1tJ5zuD_VC7zpvgkskJ30k0U3FuwynkfX6MFDdoQw","y":"N5b_hliDNsnH8NMIaCCfUN2oCk7PzjtxZtWDtuo2pOs","crv":"P-256"}')
+const licenseGateMode = process.env.TAVERN_LICENSE_GATE_MODE || 'freemium'
+const afdianHomeUrl = process.env.TAVERN_AFDIAN_HOME_URL || ''
+const portalHomeUrl = process.env.TAVERN_PORTAL_HOME_URL || 'https://13022912.xyz'
 
 const cssLoader = {
   loader: 'builtin:lightningcss-loader',
@@ -77,6 +87,11 @@ export default defineConfig({
       __ANDROID_VERSION_CODE__: JSON.stringify(androidVersionCode),
       __DEFAULT_UPDATE_MANIFEST_URL__: JSON.stringify(defaultUpdateManifestUrl),
       __DEFAULT_UPDATE_MIRROR_URL__: JSON.stringify(defaultUpdateMirrorUrl),
+      __DEFAULT_CLOUD_API_ORIGIN__: JSON.stringify(defaultCloudApiOrigin),
+      __LICENSE_PUBLIC_KEY_JWK__: JSON.stringify(licensePublicKeyJwk),
+      __LICENSE_GATE_MODE__: JSON.stringify(licenseGateMode),
+      __AFDIAN_HOME_URL__: JSON.stringify(afdianHomeUrl),
+      __PORTAL_HOME_URL__: JSON.stringify(portalHomeUrl),
     }),
     new rspack.HtmlRspackPlugin({
       template: './src/index.html',
@@ -92,6 +107,12 @@ export default defineConfig({
     port: 8091,
     allowedHosts: 'all',
     proxy: [
+      {
+        context: ['/cloud-api'],
+        target: 'http://127.0.0.1:8798',
+        pathRewrite: { '^/cloud-api': '' },
+        changeOrigin: true,
+      },
       {
         context: ['/api'],
         target: 'http://127.0.0.1:8797',

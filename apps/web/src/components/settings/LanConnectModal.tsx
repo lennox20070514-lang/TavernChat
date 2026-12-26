@@ -12,6 +12,7 @@ import {
   IconChevronRight,
   IconCopy,
   IconDevices,
+  IconDownload,
   IconRefresh,
 } from '../base/icons.tsx'
 import { Modal } from '../base/Modal.tsx'
@@ -20,6 +21,7 @@ import styles from './LanConnectModal.module.css'
 export const LanConnectModal = () => {
   const open = useAppStore((s) => s.lanConnectOpen)
   const setOpen = useAppStore((s) => s.setLanConnectOpen)
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen)
   const showToast = useAppStore((s) => s.showToast)
 
   const settings = useSettings()
@@ -53,11 +55,11 @@ export const LanConnectModal = () => {
     try {
       if (hostRunning) {
         await stopHost()
-        showToast('已停止多设备连接', 'info')
+        showToast('已停止局域网连接', 'info')
       } else {
         const res = await startHost()
         if (res.url) {
-          showToast('连接已启动，请复制下方网址到电脑浏览器打开', 'success')
+          showToast('服务已启动，复制网址到另一台设备即可同步', 'success')
         }
       }
     } catch (err) {
@@ -72,10 +74,10 @@ export const LanConnectModal = () => {
     const ok = await copyTextToClipboard(hostStatus.url)
     if (ok) {
       setCopied(true)
-      showToast('已复制连接网址，可前往电脑浏览器打开', 'success')
+      showToast('已复制局域网网址', 'success')
       window.setTimeout(() => setCopied(false), 2000)
     } else {
-      showToast('自动复制失败，请长按上方网址手动复制', 'info')
+      showToast('复制失败，请手动选中上方网址', 'info')
     }
   }
 
@@ -85,16 +87,16 @@ export const LanConnectModal = () => {
     resetHostDiscoveryCache()
     if (!clean) {
       await connectClientToOrigin('')
-      showToast('已清除外部主机地址', 'info')
+      showToast('已恢复本机独立模式', 'info')
       return
     }
     setConnectingRemote(true)
     try {
       const ok = await connectClientToOrigin(clean)
       if (ok) {
-        showToast('已连接到主机并完成数据同步', 'success')
+        showToast('已连接主机并同步数据', 'success')
       } else {
-        showToast('已保存地址，但暂未检测到同步服务', 'info')
+        showToast('未检测到可用的同步服务', 'info')
       }
     } finally {
       setConnectingRemote(false)
@@ -110,27 +112,24 @@ export const LanConnectModal = () => {
     : '等待同步'
 
   return (
-    <Modal open={open} title="多设备连接" size="md" onClose={() => setOpen(false)}>
+    <Modal open={open} title="多设备同步" size="md" onClose={() => setOpen(false)}>
       <div className={styles.wrap}>
-        <div className={styles.noticeBanner}>
-          <div className={styles.noticeTitle}>连接前请确认：电脑和手机在同一个 Wi-Fi / 局域网</div>
-          <div className={styles.noticeSub}>
-            {platform === 'android'
-              ? '手机将作为主机提供访问，使用电脑端期间请保持手机上 TavernChat 在前台亮屏。'
-              : '同一局域网下的手机与电脑可通过专属网址互通，角色卡、世界书、对话记录与模型配置会双向自动同步。'}
-          </div>
+        <div className={styles.pillRow}>
+          <span className={styles.reqPill}>同一 Wi-Fi</span>
+          <span className={styles.reqPill}>点对点直连 · 不经云端</span>
+          {platform === 'android' ? <span className={styles.reqPill}>保持前台亮屏</span> : null}
         </div>
 
         {isConnectedClient ? (
           <div className={styles.connectedCard}>
-            <div className={styles.statusRow}>
-              <span className={styles.statusDotOnline} />
-              <strong>已连接到局域网主机（数据双向同步中）</strong>
+            <div className={styles.syncFooterRow}>
+              <div className={styles.statusRow}>
+                <span className={styles.statusDotOnline} />
+                <strong>已连接局域网主机</strong>
+              </div>
+              <span className={styles.syncMeta}>最近同步 {syncTimeLabel}</span>
             </div>
-            <div className={styles.stepDesc}>
-              当前页面上的新增对话、角色卡与设置修改都会实时同步回主机设备。最近同步：{syncTimeLabel}
-            </div>
-            {lastError ? <div className={styles.errorText}>同步提示：{lastError}</div> : null}
+            {lastError ? <div className={styles.errorText}>{lastError}</div> : null}
             <div className={styles.actionRow}>
               <button
                 type="button"
@@ -139,58 +138,43 @@ export const LanConnectModal = () => {
                 onClick={() => void syncNow(true)}
               >
                 <IconRefresh size={14} />
-                <span>{syncing ? '正在同步…' : '立即同步一次'}</span>
+                <span>{syncing ? '同步中…' : '立即同步'}</span>
               </button>
             </div>
           </div>
         ) : isHostCapable ? (
           <div className={styles.steps}>
             <div className={styles.stepCard}>
-              <div className={styles.stepHeader}>
-                <span className={styles.stepNum}>1</span>
-                <div className={styles.stepInfo}>
-                  <div className={styles.stepTitle}>启动连接</div>
-                  <div className={styles.stepDesc}>
-                    {platform === 'android'
-                      ? '开启后，当前手机会作为主机在局域网内共享 TavernChat。'
-                      : '开启后，当前电脑会作为主机在局域网内共享 TavernChat。'}
-                  </div>
+              <div className={styles.stepRow}>
+                <div className={styles.stepHeader}>
+                  <span className={styles.stepNum}>1</span>
+                  <div className={styles.stepTitle}>启动本机服务</div>
                 </div>
-              </div>
-              <div className={styles.actionRow}>
-                <button
-                  type="button"
-                  className={clsx(styles.primaryBtn, hostRunning && styles.dangerBtn)}
-                  disabled={toggling}
-                  onClick={() => void handleToggleHost()}
-                >
-                  <IconDevices size={15} />
-                  <span>
-                    {toggling ? '处理中…' : hostRunning ? '停止连接' : '启动连接'}
-                  </span>
-                </button>
-                {hostRunning ? (
-                  <span className={styles.liveTag}>
-                    <span className={styles.statusDotOnline} />
-                    运行中
-                  </span>
-                ) : null}
+                <div className={styles.actionRow}>
+                  {hostRunning ? (
+                    <span className={styles.liveTag}>
+                      <span className={styles.statusDotOnline} />
+                      运行中
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={clsx(styles.primaryBtn, hostRunning && styles.dangerBtn)}
+                    disabled={toggling}
+                    onClick={() => void handleToggleHost()}
+                  >
+                    <IconDevices size={15} />
+                    <span>{toggling ? '处理中…' : hostRunning ? '停止' : '启动'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
             <div className={clsx(styles.stepCard, !hostRunning && styles.stepMuted)}>
               <div className={styles.stepHeader}>
                 <span className={styles.stepNum}>2</span>
-                <div className={styles.stepInfo}>
-                  <div className={styles.stepTitle}>复制连接网址</div>
-                  <div className={styles.stepDesc}>
-                    {hostRunning
-                      ? '把下方网址发给自己，或直接在另一台设备的浏览器地址栏输入即可。'
-                      : '完成第 1 步启动后，这里会生成专属的局域网连接网址。'}
-                  </div>
-                </div>
+                <div className={styles.stepTitle}>复制局域网地址</div>
               </div>
-
               {hostRunning ? (
                 <div className={styles.urlBox}>
                   <code className={styles.urlText}>{hostStatus.url}</code>
@@ -200,31 +184,21 @@ export const LanConnectModal = () => {
                     onClick={() => void handleCopyUrl()}
                   >
                     {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-                    <span>{copied ? '已复制' : '复制网址'}</span>
+                    <span>{copied ? '已复制' : '复制'}</span>
                   </button>
                 </div>
               ) : (
-                <div className={styles.urlPlaceholder}>http://192.168.x.x:18797（等待启动后生成）</div>
+                <div className={styles.urlPlaceholder}>http://192.168.x.x:18797</div>
               )}
             </div>
 
             <div className={clsx(styles.stepCard, !hostRunning && styles.stepMuted)}>
-              <div className={styles.stepHeader}>
-                <span className={styles.stepNum}>3</span>
-                <div className={styles.stepInfo}>
-                  <div className={styles.stepTitle}>在电脑浏览器打开即可同步使用</div>
-                  <div className={styles.stepDesc}>
-                    把上面复制的网址粘贴到电脑浏览器（Chrome / Edge / Safari）打开即可直接开聊，手机里的角色卡、世界书、对话记录和模型配置都会自动同步。
-                  </div>
+              <div className={styles.stepRow}>
+                <div className={styles.stepHeader}>
+                  <span className={styles.stepNum}>3</span>
+                  <div className={styles.stepTitle}>在另一台设备浏览器打开</div>
                 </div>
-              </div>
-
-              {hostRunning ? (
-                <div className={styles.syncFooterRow}>
-                  <span className={styles.syncMeta}>
-                    最近同步：{syncTimeLabel}
-                    {lastError ? ` · 提示：${lastError}` : ''}
-                  </span>
+                {hostRunning ? (
                   <button
                     type="button"
                     className={styles.miniSyncBtn}
@@ -232,42 +206,44 @@ export const LanConnectModal = () => {
                     onClick={() => void syncNow(true)}
                   >
                     <IconRefresh size={13} />
-                    <span>{syncing ? '同步中…' : '立即同步'}</span>
+                    <span>{syncing ? '同步中…' : syncTimeLabel}</span>
                   </button>
-                </div>
+                ) : null}
+              </div>
+              {hostRunning && lastError ? (
+                <div className={styles.errorText}>{lastError}</div>
               ) : null}
             </div>
           </div>
         ) : (
-          <div className={styles.stepCard}>
-            <div className={styles.stepHeader}>
-              <span className={styles.stepNum}>i</span>
-              <div className={styles.stepInfo}>
-                <div className={styles.stepTitle}>
-                  {isHttpsWeb ? '静态网页版 / iPhone 如何互通数据？' : '如何在手机与电脑之间互通？'}
-                </div>
-                <div className={styles.stepDesc}>
-                  {isHttpsWeb ? (
-                    <>
-                      1. 当前访问的是 HTTPS 加密静态网页，苹果和浏览器出于安全策略不允许直接请求局域网{' '}
-                      <code>http://192.168.x.x</code> 地址。
-                      <br />
-                      2. 若要从手机/电脑把卡片带到这里（或备份导出），推荐到「设置 → 数据与导入 → 导出全量 JSON 备份」，直接用文件或隔空投送（AirDrop）互传导入。
-                      <br />
-                      3. 若在同一 Wi-Fi 下使用，也可直接在 Safari 地址栏输入电脑端/安卓端开启连接后显示的{' '}
-                      <code>http://</code> 局域网网址实时同步。
-                    </>
-                  ) : (
-                    <>
-                      1. 请先确认手机和电脑连在同一个 Wi-Fi / 局域网。
-                      <br />
-                      2. 在安卓手机版（或电脑客户端）点开左侧「多设备连接」→ 点击「启动连接」。
-                      <br />
-                      3. 复制手机上给出的网址，直接粘贴到电脑浏览器地址栏打开即可开始使用并自动同步数据。
-                    </>
-                  )}
-                </div>
+          <div className={styles.webOptionsGrid}>
+            <div className={styles.optionCard}>
+              <div className={styles.stepHeader}>
+                <span className={styles.stepNum}>1</span>
+                <div className={styles.stepTitle}>局域网直连同步</div>
               </div>
+              <div className={styles.urlPlaceholder}>
+                {isHttpsWeb
+                  ? '电脑/安卓启动后，浏览器打开 http:// 地址'
+                  : '在手机或电脑客户端启动后打开对应地址'}
+              </div>
+            </div>
+            <div className={styles.optionCard}>
+              <div className={styles.stepHeader}>
+                <span className={styles.stepNum}>2</span>
+                <div className={styles.stepTitle}>备份文件互传</div>
+              </div>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => {
+                  setOpen(false)
+                  setSettingsOpen(true, 'data')
+                }}
+              >
+                <IconDownload size={14} />
+                <span>打开备份与导入</span>
+              </button>
             </div>
           </div>
         )}
@@ -278,15 +254,11 @@ export const LanConnectModal = () => {
             className={styles.accordionTrigger}
             onClick={() => setAdvancedOpen((v) => !v)}
           >
-            <span>手动连接另一台主机（高级）</span>
+            <span>手动指定主机地址</span>
             {advancedOpen ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
           </button>
           {advancedOpen ? (
             <div className={styles.accordionBody}>
-              <div className={styles.stepDesc}>
-                如果你想让当前设备主动连接另一台手机或电脑上的主机地址，可直接粘贴网址（例如{' '}
-                <code>http://192.168.1.10:18797</code>），留空保存即可恢复本机独立模式。
-              </div>
               <div className={styles.manualRow}>
                 <input
                   className={styles.manualInput}
@@ -300,7 +272,7 @@ export const LanConnectModal = () => {
                   disabled={connectingRemote}
                   onClick={() => void handleConnectRemote()}
                 >
-                  {connectingRemote ? '连接中…' : '保存并连接'}
+                  {connectingRemote ? '连接中…' : '连接'}
                 </button>
               </div>
             </div>

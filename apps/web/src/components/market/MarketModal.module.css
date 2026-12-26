@@ -91,6 +91,187 @@
   line-height: 1;
 }
 
+.importToggleBtn {
+  height: 36px;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.importToggleBtn:hover,
+.importToggleBtnActive {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.importDropWrap {
+  flex: 0 0 auto;
+  padding: 0 18px 10px;
+}
+
+/* Embla 精选专题轮播 */
+.spotlightSection {
+  flex: 0 0 auto;
+  padding: 0 18px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.emblaViewport {
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.emblaContainer {
+  display: flex;
+  gap: 10px;
+}
+
+.spotlightSlide {
+  flex: 0 0 74%;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.spotlightSlide:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.tone_warm {
+  background: linear-gradient(135deg, var(--bg-elevated) 30%, rgba(217, 119, 87, 0.13) 100%);
+}
+
+.tone_sage {
+  background: linear-gradient(135deg, var(--bg-elevated) 30%, rgba(74, 130, 104, 0.13) 100%);
+}
+
+.tone_ice {
+  background: linear-gradient(135deg, var(--bg-elevated) 30%, rgba(76, 126, 184, 0.13) 100%);
+}
+
+.tone_lavender {
+  background: linear-gradient(135deg, var(--bg-elevated) 30%, rgba(122, 100, 171, 0.14) 100%);
+}
+
+.spotlightKicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+}
+
+.spotlightTitle {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.spotlightDesc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.spotlightFooter {
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.spotlightControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spotlightDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spotlightDot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--border-default);
+  cursor: pointer;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.spotlightDotActive {
+  width: 18px;
+  background: var(--accent);
+}
+
+.spotlightArrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.spotlightArrowBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.spotlightArrowBtn:hover {
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+@media (max-width: 640px) {
+  .spotlightSlide {
+    flex: 0 0 88%;
+  }
+}
+
 .filterRow {
   flex: 0 0 auto;
   padding: 0 18px 8px;
@@ -390,7 +571,52 @@
 
 .card:hover {
   border-color: var(--border-default);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.cardThumb,
+.cardThumbFallback {
+  width: 46px;
+  height: 46px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+}
+
+.cardThumb {
+  object-fit: cover;
+  background: var(--bg-subtle);
+  transition: transform 0.22s ease;
+}
+
+.card:hover .cardThumb {
+  transform: scale(1.04);
+}
+
+.cardThumbFallback {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cardHeadMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .cardTitleRow {
@@ -402,9 +628,10 @@
 
 .cardTitleRow h3 {
   margin: 0;
-  font-size: 14px;
+  font-family: var(--font-serif);
+  font-size: 15px;
   font-weight: 650;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .kindBadge {

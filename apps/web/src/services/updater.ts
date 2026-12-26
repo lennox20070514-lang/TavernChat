@@ -11,9 +11,9 @@ export const DEFAULT_PUBLIC_MIRROR_PREFIXES = [
 ]
 
 export const CURRENT_APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.2.0'
 export const CURRENT_ANDROID_VERSION_CODE =
-  typeof __ANDROID_VERSION_CODE__ !== 'undefined' ? __ANDROID_VERSION_CODE__ : 1
+  typeof __ANDROID_VERSION_CODE__ !== 'undefined' ? __ANDROID_VERSION_CODE__ : 2
 export const BUILTIN_UPDATE_MANIFEST_URL =
   typeof __DEFAULT_UPDATE_MANIFEST_URL__ !== 'undefined'
     ? __DEFAULT_UPDATE_MANIFEST_URL__.trim()

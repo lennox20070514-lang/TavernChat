@@ -35,6 +35,47 @@ export type MarketplacePlugin = {
  */
 export const BUILTIN_MARKET_PLUGINS: MarketplacePlugin[] = [
   {
+    id: 'tavern-official',
+    name: 'TavernChat 官方精选',
+    version: '1.0.0',
+    description: '零延迟内置的高质量中文原创角色卡、东方/赛博/悬疑世界书与去 AI 味叙事预设，离线即可秒装开玩。',
+    author: 'TavernChat Editorial',
+    homepage: 'https://13022912.xyz',
+    license: 'TavernChat 官方免费内置',
+    catalogUrl: 'https://13022912.xyz/#download',
+    hosts: ['13022912.xyz'],
+    allowedPathPrefixes: ['/'],
+    builtin: true,
+  },
+  {
+    id: 'wyvern-ai',
+    name: 'WyvernChat 开源社区',
+    version: '1.0.0',
+    description: '高质感开放式角色与世界书社区（SFW 精选）：支持全站搜索、角色卡直下、内嵌世界书与高清立绘，免登录即装。',
+    author: 'WyvernChat Community',
+    homepage: 'https://app.wyvern.chat',
+    license: '以站点与作者卡片说明为准',
+    catalogUrl:
+      'https://api.wyvern.chat/exploreSearch/characters?page=1&limit=24&rating=none&sort=popularity',
+    hosts: ['api.wyvern.chat', 'imagedelivery.net'],
+    allowedPathPrefixes: ['/exploreSearch/', '/characters/', '/lorebooks/', '/'],
+    builtin: true,
+  },
+  {
+    id: 'pygmalion-chat',
+    name: 'Pygmalion 开放角色库',
+    version: '1.0.0',
+    description: '老牌开放式 AI 角色库（4,600+ 全年龄公开角色），原生导出 SillyTavern V2 标准卡，免登录直接安装。',
+    author: 'Pygmalion Community',
+    homepage: 'https://pygmalion.chat',
+    license: '以站点与作者卡片说明为准',
+    catalogUrl:
+      'https://server.pygmalion.chat/galatea.v1.PublicCharacterService/CharacterSearch',
+    hosts: ['server.pygmalion.chat', 'assets.pygmalion.chat'],
+    allowedPathPrefixes: ['/galatea.v1.PublicCharacterService/', '/api/export/character/', '/'],
+    builtin: true,
+  },
+  {
     id: 'bae-ppl-studio',
     name: 'Bae · ppl.studio',
     version: '1.0.0',
@@ -411,5 +452,96 @@ export function normalizeChubPresetPayload(
     openai_max_tokens:
       chubFieldNumber(gen, 'max_length') ?? chubFieldNumber(gen, 'max_new_tokens'),
     openai_max_context: chubFieldNumber(gen, 'context_length'),
+  }
+}
+
+/** 将 WyvernChat 角色对象规范化为标准 V2 角色卡 JSON（保留内嵌世界书、正则与多条开场白）。 */
+export function normalizeWyvernCharacterPayload(
+  raw: unknown,
+  fallbackName = 'Wyvern Character'
+): Record<string, unknown> {
+  if (!isRecord(raw)) throw new Error('Wyvern 角色卡数据格式无效')
+  const name = optionalString(raw.name) ?? fallbackName
+  const creator = isRecord(raw.creator) ? optionalString(raw.creator.displayName) : undefined
+  const tags = stringList(raw.tags)
+  const avatar = optionalString(raw.avatar)
+  const altGreetings = Array.isArray(raw.alternate_greetings)
+    ? raw.alternate_greetings.filter((g): g is string => typeof g === 'string' && g.trim() !== '')
+    : []
+  const firstLore =
+    Array.isArray(raw.lorebooks) && isRecord(raw.lorebooks[0]) ? raw.lorebooks[0] : undefined
+  const regexScripts = Array.isArray(raw.regex_scripts) ? raw.regex_scripts : undefined
+
+  const data: Record<string, unknown> = {
+    name,
+    description: optionalString(raw.description) ?? '',
+    personality: optionalString(raw.personality) ?? '',
+    scenario: optionalString(raw.scenario) ?? '',
+    first_mes: optionalString(raw.first_mes) ?? '',
+    mes_example: optionalString(raw.mes_example) ?? '',
+    system_prompt: optionalString(raw.pre_history_instructions) ?? '',
+    post_history_instructions: optionalString(raw.post_history_instructions) ?? '',
+    creator_notes: optionalString(raw.creator_notes) ?? optionalString(raw.tagline) ?? '',
+    creator: creator ?? '',
+    alternate_greetings: altGreetings,
+    tags,
+    ...(avatar ? { avatar } : {}),
+    ...(firstLore ? { character_book: firstLore } : {}),
+    ...(regexScripts && regexScripts.length > 0
+      ? { extensions: { regex_scripts: regexScripts } }
+      : {}),
+  }
+
+  return {
+    spec: 'chara_card_v2',
+    spec_version: '2.0',
+    name,
+    ...(avatar ? { avatar } : {}),
+    description: data.description,
+    personality: data.personality,
+    scenario: data.scenario,
+    first_mes: data.first_mes,
+    mes_example: data.mes_example,
+    tags,
+    data,
+  }
+}
+
+/** 将 WyvernChat 世界书对象规范化为标准酒馆世界书 JSON。 */
+export function normalizeWyvernLorebookPayload(
+  raw: unknown,
+  fallbackName = 'Wyvern Worldbook'
+): Record<string, unknown> {
+  if (!isRecord(raw)) throw new Error('Wyvern 世界书数据格式无效')
+  const entries = Array.isArray(raw.entries) ? raw.entries : []
+  if (entries.length === 0) {
+    throw new Error('该 Wyvern 世界书没有可导入的词条')
+  }
+  return {
+    name: optionalString(raw.name) ?? fallbackName,
+    description: optionalString(raw.description) ?? '',
+    scan_depth: typeof raw.scan_depth === 'number' && raw.scan_depth > 0 ? raw.scan_depth : 4,
+    token_budget: typeof raw.token_budget === 'number' ? raw.token_budget : 0,
+    recursive_scanning: Boolean(raw.recursive_scanning),
+    entries,
+  }
+}
+
+/** 将 Pygmalion /api/export/character/:id/v2 响应规范化为标准 V2 角色卡 JSON。 */
+export function normalizePygmalionCharacterPayload(
+  raw: unknown,
+  fallbackName = 'Pygmalion Character',
+  avatarUrl?: string
+): Record<string, unknown> {
+  if (!isRecord(raw)) throw new Error('Pygmalion 角色卡响应格式无效')
+  const wrapped = isRecord(raw.character) ? raw.character : raw
+  const data = isRecord(wrapped.data) ? { ...wrapped.data } : { ...wrapped }
+  if (!optionalString(data.name)) data.name = fallbackName
+  if (avatarUrl && !optionalString(data.avatar)) data.avatar = avatarUrl
+  return {
+    spec: 'chara_card_v2',
+    spec_version: '2.0',
+    ...wrapped,
+    data,
   }
 }

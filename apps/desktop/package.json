@@ -1,6 +1,6 @@
 {
   "name": "@tavern-chat/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "TavernChat 电脑端（Electron 壳 + 内嵌超轻本地微网关，预留 PC 满血版扩展插槽）",
   "main": "dist/main.cjs",

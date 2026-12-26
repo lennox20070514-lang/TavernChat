@@ -9,7 +9,7 @@ import {
   planCompaction,
   resolveCompactionBudget,
   resolveGroupChatConfig,
-  smartImportFile,
+  smartImportFileBatch,
   stripLeadingSpeakerPrefix,
   substituteMacros,
   type AssembledPrompt,
@@ -24,13 +24,21 @@ import {
   type MultiCharMode,
   type PersonaComponent,
 } from '@tavern-chat/core'
+import { toast as sonnerToast } from 'sonner'
 import { create } from 'zustand'
 import { runCompaction } from './contextCompaction.ts'
+import {
+  checkProFeature,
+  countCustomLibraryCards,
+  FREE_CUSTOM_CARD_LIMIT,
+  requireProFeature,
+} from './entitlements.ts'
 import { streamChatCompletion } from './llm/client.ts'
 import { getActiveProvider, useSettings } from './settings.ts'
 import { hasOwn } from '../utils/compat.ts'
 import { storage } from './storage/indexedDbAdapter.ts'
 import {
+  clearSyncDeletion,
   isApplyingRemoteSync,
   readSyncDeletedIds,
   recordSyncDeletion,
@@ -143,6 +151,7 @@ type AppStoreState = {
   chatSearchOpen: boolean
   chatSearchQuery: string
   settingsOpen: boolean
+  settingsInitialTab: 'service' | 'general' | 'data' | 'update'
   lanConnectOpen: boolean
   promptPreviewOpen: boolean
   mobileSiderOpen: boolean
@@ -162,13 +171,16 @@ type AppStoreState = {
   setChatSearchQuery: (query: string) => void
   openSessionWithSearch: (sessionId: string, query: string) => Promise<void>
   loadAllMessagesForSearch: () => Promise<void>
-  setSettingsOpen: (open: boolean) => void
+  setSettingsOpen: (open: boolean, tab?: 'service' | 'general' | 'data' | 'update') => void
   setLanConnectOpen: (open: boolean) => void
   setPromptPreviewOpen: (open: boolean) => void
   setMobileSiderOpen: (open: boolean) => void
 
   // 组件库 CRUD
-  upsertComponent: (item: ComponentItem) => Promise<void>
+  upsertComponent: (
+    item: ComponentItem,
+    options?: { skipQuotaCheck?: boolean }
+  ) => Promise<boolean>
   deleteComponent: (id: string) => Promise<void>
 
   // 会话 CRUD
@@ -180,7 +192,7 @@ type AppStoreState = {
   selectSession: (id: string) => Promise<void>
   renameSession: (id: string, title: string) => Promise<void>
   setSessionPinned: (id: string, pinned: boolean) => Promise<void>
-  deleteSession: (id: string) => Promise<void>
+  deleteSession: (id: string, options?: { silentUndo?: boolean }) => Promise<void>
   clearContextCheckpoints: (sessionId?: string) => Promise<void>
 
   // 对话组件自由选入 / 选出
@@ -192,6 +204,7 @@ type AppStoreState = {
   setMultiCharMode: (mode: MultiCharMode) => Promise<void>
   updateGroupConfig: (patch: Partial<GroupChatConfig>) => Promise<void>
   moveCharMountOrder: (componentId: string, delta: -1 | 1) => Promise<void>
+  reorderMounts: (orderedComponentIds: string[]) => Promise<void>
   updateCharMountMeta: (
     componentId: string,
     patch: Partial<Pick<MountedComponent, 'muted' | 'talkativeness'>>
@@ -207,11 +220,15 @@ type AppStoreState = {
   regenerateMessage: (messageId: string, nextSpeakerId?: string) => Promise<void>
   continueLastMessage: () => Promise<void>
   editMessage: (messageId: string, newContent: string) => Promise<void>
+  editAndRegenerateUserMessage: (messageId: string, newContent: string) => Promise<void>
   deleteMessage: (messageId: string) => Promise<void>
   switchMessageBranch: (targetMessageId: string) => Promise<void>
+  forkSessionFromMessage: (messageId: string) => Promise<void>
 
-  // 兼容酒馆文件导入 & 全量备份
+  // 兼容酒馆文件导入、故事导出 & 全量备份
   importFiles: (files: FileList | File[]) => Promise<string[]>
+  exportSessionMarkdown: (sessionId?: string) => Promise<{ fileName: string; content: string } | null>
+  exportSessionJsonl: (sessionId?: string) => Promise<{ fileName: string; content: string } | null>
   exportFullBackupJson: () => Promise<string>
   clearAllLocalData: () => Promise<void>
 }
@@ -239,6 +256,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   chatSearchOpen: false,
   chatSearchQuery: '',
   settingsOpen: false,
+  settingsInitialTab: 'service',
   lanConnectOpen: false,
   promptPreviewOpen: false,
   mobileSiderOpen: false,
@@ -246,6 +264,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   showToast: (text, tone = 'info') => {
     if (toastTimer) clearTimeout(toastTimer)
     set({ toast: { id: uid('toast'), text, tone } })
+    if (tone === 'success') sonnerToast.success(text)
+    else if (tone === 'error') sonnerToast.error(text)
+    else sonnerToast(text)
     toastTimer = setTimeout(() => {
       set({ toast: null })
     }, 3200)
@@ -300,8 +321,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return { messagesBySession: next }
     })
   },
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  setLanConnectOpen: (lanConnectOpen) => set({ lanConnectOpen }),
+  setSettingsOpen: (settingsOpen, tab) =>
+    set((s) => ({
+      settingsOpen,
+      settingsInitialTab: tab ?? (settingsOpen ? s.settingsInitialTab : 'service'),
+    })),
+  setLanConnectOpen: (lanConnectOpen) => {
+    if (lanConnectOpen && !requireProFeature('lan_sync')) return
+    set({ lanConnectOpen })
+  },
   setPromptPreviewOpen: (promptPreviewOpen) => set({ promptPreviewOpen }),
   setMobileSiderOpen: (mobileSiderOpen) => set({ mobileSiderOpen }),
 
@@ -442,16 +470,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })
   },
 
-  upsertComponent: async (item) => {
+  upsertComponent: async (item, options) => {
+    const prevComponents = get().components
+    const exists = prevComponents.some((c) => c.id === item.id)
+    if (
+      !exists &&
+      !options?.skipQuotaCheck &&
+      item.kind !== 'persona' &&
+      countCustomLibraryCards(prevComponents) >= FREE_CUSTOM_CARD_LIMIT &&
+      !requireProFeature('unlimited_cards')
+    ) {
+      return false
+    }
     const updated: ComponentItem = { ...item, updatedAt: Date.now() }
     await storage.upsertComponent(updated)
     set((state) => {
-      const exists = state.components.some((c) => c.id === updated.id)
-      const components = exists
+      const hasItem = state.components.some((c) => c.id === updated.id)
+      const components = hasItem
         ? state.components.map((c) => (c.id === updated.id ? updated : c))
         : [updated, ...state.components]
       return { components }
     })
+    return true
   },
 
   deleteComponent: async (id) => {
@@ -552,9 +592,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }))
   },
 
-  deleteSession: async (id) => {
+  deleteSession: async (id, options) => {
+    const prevSession = get().sessions.find((s) => s.id === id)
+    if (!prevSession) return
     get().stopStreaming(id)
-    const msgIds = (get().messagesBySession[id] ?? []).map((m) => m.id)
+    const prevMessages =
+      get().messagesBySession[id] ?? (await storage.listMessages(id))
+    const msgIds = prevMessages.map((m) => m.id)
     await storage.deleteSession(id)
     recordSyncDeletion([id, ...msgIds])
     const remaining = get().sessions.filter((s) => s.id !== id)
@@ -564,20 +608,53 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (remaining.length === 0) {
       set({ sessions: [], activeSessionId: null, messagesBySession: nextMessages })
       await get().createSession()
-      return
+    } else {
+      const nextActive = get().activeSessionId === id ? remaining[0]!.id : get().activeSessionId
+      set({
+        sessions: remaining,
+        activeSessionId: nextActive,
+        messagesBySession: nextMessages,
+      })
+      if (nextActive && !nextMessages[nextActive]) {
+        const msgs = await storage.listMessages(nextActive)
+        set((state) => ({
+          messagesBySession: { ...state.messagesBySession, [nextActive]: msgs },
+        }))
+      }
     }
 
-    const nextActive = get().activeSessionId === id ? remaining[0]!.id : get().activeSessionId
-    set({
-      sessions: remaining,
-      activeSessionId: nextActive,
-      messagesBySession: nextMessages,
-    })
-    if (nextActive && !nextMessages[nextActive]) {
-      const msgs = await storage.listMessages(nextActive)
-      set((state) => ({
-        messagesBySession: { ...state.messagesBySession, [nextActive]: msgs },
-      }))
+    if (!options?.silentUndo) {
+      sonnerToast(`已删除对话「${prevSession.title}」`, {
+        duration: 8000,
+        action: {
+          label: '撤销',
+          onClick: () => {
+            void (async () => {
+              const restoredAt = Date.now()
+              const restoredSession: ChatSession = { ...prevSession, updatedAt: restoredAt }
+              const restoredMsgs = prevMessages.map((m) => ({ ...m, updatedAt: restoredAt }))
+              clearSyncDeletion([restoredSession.id, ...restoredMsgs.map((m) => m.id)])
+              await storage.upsertSession(restoredSession)
+              for (const m of restoredMsgs) {
+                await storage.upsertMessage(m)
+              }
+              set((s) => {
+                const withoutDup = s.sessions.filter((item) => item.id !== restoredSession.id)
+                return {
+                  sessions: [restoredSession, ...withoutDup],
+                  activeSessionId: restoredSession.id,
+                  messagesBySession: {
+                    ...s.messagesBySession,
+                    [restoredSession.id]: restoredMsgs,
+                  },
+                }
+              })
+              scheduleSyncPush()
+              sonnerToast.success(`已恢复对话「${restoredSession.title}」`)
+            })()
+          },
+        },
+      })
     }
   },
 
@@ -613,6 +690,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       // 已挂载则直接选出移除（保持简洁直观）
       nextMounts = session.mounts.filter((m) => m.componentId !== componentId)
     } else {
+      if (comp.kind === 'character') {
+        const activeCharCount = session.mounts.filter(
+          (m) => m.kind === 'character' && m.enabled && m.componentId !== session.userCharacterId
+        ).length
+        if (activeCharCount >= 1 && !requireProFeature('group_chat')) {
+          return
+        }
+      }
       justAdded = true
       // 人设卡互斥：选入新人设自动替换旧人设
       const base =
@@ -645,7 +730,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sessions: s.sessions.map((item) => (item.id === updated.id ? updated : item)),
     }))
 
-    // 若为空对话、首次选入带开场白的角色卡、且用户开启了自动带入开场白，则丝滑插入开场白
+    // 若为空对话、首次选入带开场白的角色卡、且用户开启了自动带入开场白，则丝滑插入全部开场白分支（支持直接 Swipe 切换）
     if (
       justAdded &&
       comp.kind === 'character' &&
@@ -653,8 +738,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       (state.messagesBySession[session.id]?.length ?? 0) === 0
     ) {
       const charComp = comp as CharacterComponent
-      if (charComp.payload.firstMessage.trim()) {
-        await get().insertCharacterGreeting(charComp.id, 0)
+      const hasAnyGreeting =
+        charComp.payload.firstMessage.trim().length > 0 ||
+        charComp.payload.alternateGreetings.some((g) => g.trim().length > 0)
+      if (hasAnyGreeting) {
+        await get().insertCharacterGreeting(charComp.id)
       }
     }
   },
@@ -748,6 +836,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const state = get()
     const session = state.sessions.find((s) => s.id === state.activeSessionId)
     if (!session) return
+    if (patch.autoMode === true && !requireProFeature('group_chat')) return
     const updated: ChatSession = {
       ...session,
       groupConfig: { ...resolveGroupChatConfig(session), ...patch },
@@ -777,6 +866,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       m.kind === 'character' && orderMap.has(m.componentId)
         ? { ...m, order: orderMap.get(m.componentId)! }
         : m
+    )
+    const updated: ChatSession = { ...session, mounts: nextMounts, updatedAt: Date.now() }
+    await storage.upsertSession(updated)
+    set((s) => ({
+      sessions: s.sessions.map((item) => (item.id === updated.id ? updated : item)),
+    }))
+  },
+
+  reorderMounts: async (orderedComponentIds) => {
+    const state = get()
+    const session = state.sessions.find((s) => s.id === state.activeSessionId)
+    if (!session || orderedComponentIds.length === 0) return
+    const orderMap = new Map(orderedComponentIds.map((id, i) => [id, i]))
+    const nextMounts = session.mounts.map((m) =>
+      orderMap.has(m.componentId) ? { ...m, order: orderMap.get(m.componentId)! } : m
     )
     const updated: ChatSession = { ...session, mounts: nextMounts, updatedAt: Date.now() }
     await storage.upsertSession(updated)
@@ -822,7 +926,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }))
   },
 
-  insertCharacterGreeting: async (characterId, greetingIndex = 0) => {
+  insertCharacterGreeting: async (characterId, greetingIndex) => {
     const state = get()
     const session = state.sessions.find((s) => s.id === state.activeSessionId)
     const comp = state.components.find((c) => c.id === characterId && c.kind === 'character') as
@@ -833,8 +937,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const greetings = [comp.payload.firstMessage, ...comp.payload.alternateGreetings].filter((g) =>
       g.trim()
     )
-    const raw = greetings[greetingIndex] ?? greetings[0]
-    if (!raw) return
+    if (greetings.length === 0) return
 
     const pov = session.userCharacterId
       ? (state.components.find(
@@ -858,16 +961,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           .join('\n')
       : persona?.payload.description ?? ''
 
-    const rendered = substituteMacros(raw, {
-      charName: comp.name,
-      userName,
-      persona: personaText,
-      scenario: comp.payload.scenario,
-    })
-
     const existing = state.messagesBySession[session.id] ?? []
     const now = Date.now()
-    const msg: ChatMessage = {
+    const insertAllSiblings =
+      greetingIndex === undefined && existing.length === 0 && greetings.length > 1
+    const selectedRawList = insertAllSiblings
+      ? greetings
+      : [greetings[greetingIndex ?? 0] ?? greetings[0]!]
+
+    const createdMsgs: ChatMessage[] = selectedRawList.map((raw, idx) => ({
       id: uid('msg'),
       sessionId: session.id,
       parentId: session.activeLeafId,
@@ -875,18 +977,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       speakerId: comp.id,
       speakerName: comp.name,
       speakerAvatar: comp.avatar,
-      content: rendered,
+      content: substituteMacros(raw, {
+        charName: comp.name,
+        userName,
+        persona: personaText,
+        scenario: comp.payload.scenario,
+      }),
       isGreeting: true,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: now + idx,
+      updatedAt: now + idx,
+    }))
+
+    for (const msg of createdMsgs) {
+      await storage.upsertMessage(msg)
     }
-    await storage.upsertMessage(msg)
 
     const updatedSession: ChatSession = {
       ...session,
       title: session.title === '新对话' ? comp.name : session.title,
-      activeLeafId: msg.id,
-      updatedAt: now,
+      activeLeafId: createdMsgs[0]!.id,
+      updatedAt: now + createdMsgs.length,
     }
     await storage.upsertSession(updatedSession)
 
@@ -894,7 +1004,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sessions: s.sessions.map((item) => (item.id === updatedSession.id ? updatedSession : item)),
       messagesBySession: {
         ...s.messagesBySession,
-        [session.id]: [...existing, msg],
+        [session.id]: [...existing, ...createdMsgs],
       },
     }))
   },
@@ -1091,6 +1201,46 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }))
   },
 
+  editAndRegenerateUserMessage: async (messageId, newContent) => {
+    const state = get()
+    const session = state.sessions.find((s) => s.id === state.activeSessionId)
+    if (!session) return
+    if (
+      state.streamingBySession[session.id] ||
+      state.activeGroupRoundBySession[session.id] ||
+      state.compactingBySession[session.id]
+    ) {
+      return
+    }
+    const allMsgs = state.messagesBySession[session.id] ?? []
+    const target = allMsgs.find((m) => m.id === messageId)
+    if (!target || target.role !== 'user') return
+    stoppedQueueSessions.delete(session.id)
+    const now = Date.now()
+    const updatedMsg: ChatMessage = {
+      ...target,
+      content: newContent,
+      updatedAt: now,
+    }
+    await storage.upsertMessage(updatedMsg)
+    const updatedSession: ChatSession = {
+      ...session,
+      activeLeafId: updatedMsg.id,
+      updatedAt: now,
+    }
+    await storage.upsertSession(updatedSession)
+    set((s) => ({
+      sessions: s.sessions.map((item) => (item.id === updatedSession.id ? updatedSession : item)),
+      messagesBySession: {
+        ...s.messagesBySession,
+        [session.id]: allMsgs.map((m) => (m.id === messageId ? updatedMsg : m)),
+      },
+    }))
+    await runGroupTurn(get, set, updatedSession.id, updatedMsg.id, {
+      isAutoContinuation: false,
+    })
+  },
+
   deleteMessage: async (messageId) => {
     const state = get()
     const session = state.sessions.find((s) => s.id === state.activeSessionId)
@@ -1112,6 +1262,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
     }
 
+    const removedMessages = allMsgs.filter((m) => toDelete.has(m.id))
+    const prevActiveLeafId = session.activeLeafId
+    const targetSessionId = session.id
+
     await storage.deleteMessages(session.id, [...toDelete])
     recordSyncDeletion([...toDelete])
     const remaining = allMsgs.filter((m) => !toDelete.has(m.id))
@@ -1126,6 +1280,53 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sessions: s.sessions.map((item) => (item.id === updatedSession.id ? updatedSession : item)),
       messagesBySession: { ...s.messagesBySession, [session.id]: remaining },
     }))
+
+    const label =
+      removedMessages.length > 1
+        ? `已删除 ${removedMessages.length} 条消息`
+        : '已删除 1 条消息'
+    sonnerToast(label, {
+      duration: 8000,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          void (async () => {
+            const curSession = get().sessions.find((s) => s.id === targetSessionId)
+            if (!curSession) return
+            const restoredAt = Date.now()
+            const restored = removedMessages.map((m) => ({ ...m, updatedAt: restoredAt }))
+            clearSyncDeletion(restored.map((m) => m.id))
+            for (const m of restored) {
+              await storage.upsertMessage(m)
+            }
+            const restoredSession: ChatSession = {
+              ...curSession,
+              activeLeafId: prevActiveLeafId,
+              updatedAt: restoredAt,
+            }
+            await storage.upsertSession(restoredSession)
+            set((s) => {
+              const curMsgs = s.messagesBySession[targetSessionId] ?? []
+              const existingIds = new Set(curMsgs.map((m) => m.id))
+              const merged = [...curMsgs, ...restored.filter((m) => !existingIds.has(m.id))].sort(
+                (a, b) => a.createdAt - b.createdAt
+              )
+              return {
+                sessions: s.sessions.map((item) =>
+                  item.id === restoredSession.id ? restoredSession : item
+                ),
+                messagesBySession: {
+                  ...s.messagesBySession,
+                  [targetSessionId]: merged,
+                },
+              }
+            })
+            scheduleSyncPush()
+            sonnerToast.success('已恢复消息')
+          })()
+        },
+      },
+    })
   },
 
   switchMessageBranch: async (targetMessageId) => {
@@ -1139,6 +1340,116 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       sessions: s.sessions.map((item) => (item.id === updatedSession.id ? updatedSession : item)),
     }))
+  },
+
+  forkSessionFromMessage: async (messageId) => {
+    const state = get()
+    const session = state.sessions.find((s) => s.id === state.activeSessionId)
+    if (!session) return
+    const allMsgs = state.messagesBySession[session.id] ?? []
+    const pathUpToTarget = resolveActivePath(allMsgs, messageId)
+    if (pathUpToTarget.length === 0) return
+
+    const now = Date.now()
+    const newSessionId = uid('sess')
+    let prevNewId: string | null = null
+    const clonedMessages: ChatMessage[] = pathUpToTarget.map((m, idx) => {
+      const nextId = uid('msg')
+      const cloned: ChatMessage = {
+        ...m,
+        id: nextId,
+        sessionId: newSessionId,
+        parentId: prevNewId,
+        createdAt: m.createdAt || now + idx,
+        updatedAt: now + idx,
+      }
+      prevNewId = nextId
+      return cloned
+    })
+
+    const baseTitle = session.title.replace(/\s*·\s*分支(?:\s*\d+)?$/, '')
+    const forkedSession: ChatSession = {
+      ...session,
+      id: newSessionId,
+      title: `${baseTitle} · 分支`,
+      pinned: false,
+      activeLeafId: prevNewId,
+      contextCheckpoints: undefined,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await storage.upsertSession(forkedSession)
+    for (const msg of clonedMessages) {
+      await storage.upsertMessage(msg)
+    }
+    set((s) => ({
+      sessions: [forkedSession, ...s.sessions],
+      activeSessionId: forkedSession.id,
+      messagesBySession: { ...s.messagesBySession, [forkedSession.id]: clonedMessages },
+    }))
+    get().showToast(`已从此处创建新分支「${forkedSession.title}」`, 'success')
+  },
+
+  exportSessionMarkdown: async (sessionId) => {
+    const state = get()
+    const targetId = sessionId ?? state.activeSessionId
+    const session = state.sessions.find((s) => s.id === targetId)
+    if (!session) return null
+    const msgs = state.messagesBySession[session.id] ?? (await storage.listMessages(session.id))
+    const path = resolveActivePath(msgs, session.activeLeafId)
+    const pov = session.userCharacterId
+      ? state.components.find((c) => c.id === session.userCharacterId)?.name
+      : undefined
+    const safeTitle = session.title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'chat'
+    const lines: string[] = [
+      `# ${session.title}`,
+      '',
+      `> 导出时间：${new Date().toLocaleString('zh-CN')} · 共 ${path.length} 条消息`,
+      '',
+      '---',
+      '',
+    ]
+    for (const m of path) {
+      const speaker = m.role === 'user' ? pov || '我' : m.speakerName || 'AI'
+      lines.push(`### ${speaker}`)
+      lines.push('')
+      lines.push(m.content.trim())
+      lines.push('')
+    }
+    return { fileName: `${safeTitle}.md`, content: lines.join('\n') }
+  },
+
+  exportSessionJsonl: async (sessionId) => {
+    const state = get()
+    const targetId = sessionId ?? state.activeSessionId
+    const session = state.sessions.find((s) => s.id === targetId)
+    if (!session) return null
+    const msgs = state.messagesBySession[session.id] ?? (await storage.listMessages(session.id))
+    const path = resolveActivePath(msgs, session.activeLeafId)
+    const pov = session.userCharacterId
+      ? state.components.find((c) => c.id === session.userCharacterId)?.name
+      : undefined
+    const primaryChar = session.mounts
+      .filter((m) => m.enabled && m.kind === 'character')
+      .map((m) => state.components.find((c) => c.id === m.componentId)?.name)
+      .find(Boolean)
+    const safeTitle = session.title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'chat'
+    const header = JSON.stringify({
+      user_name: pov || 'User',
+      character_name: primaryChar || session.title,
+      create_date: new Date(session.createdAt).toISOString(),
+      chat_metadata: { title: session.title, exported_by: 'TavernChat' },
+    })
+    const rows = path.map((m) =>
+      JSON.stringify({
+        name: m.role === 'user' ? pov || 'User' : m.speakerName || primaryChar || 'Assistant',
+        is_user: m.role === 'user',
+        is_system: false,
+        send_date: new Date(m.createdAt).toISOString(),
+        mes: m.content,
+      })
+    )
+    return { fileName: `${safeTitle}.jsonl`, content: [header, ...rows].join('\n') }
   },
 
   importFiles: async (fileList) => {
@@ -1156,68 +1467,104 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         const lower = file.name.toLowerCase()
         const isBinaryAsset =
           lower.endsWith('.png') ||
+          lower.endsWith('.webp') ||
           lower.endsWith('.charx') ||
           lower.endsWith('.zip') ||
           lower.endsWith('.card')
         const content: Uint8Array | string = isBinaryAsset
           ? new Uint8Array(await file.arrayBuffer())
           : await file.text()
-        const newSessionId = uid('sess')
-        const result = smartImportFile(file.name, content, newSessionId)
+        const results = smartImportFileBatch(file.name, content, uid('sess'))
+        let hitLimit = false
 
-        if (result.kind === 'character') {
-          await get().upsertComponent(result.bundle.character)
-          summary.push(`角色卡「${result.bundle.character.name}」`)
-          if (result.bundle.embeddedWorld) {
-            await get().upsertComponent(result.bundle.embeddedWorld)
-            summary.push(`提取内嵌世界卡「${result.bundle.embeddedWorld.name}」`)
+        for (const result of results) {
+          if (result.kind === 'character') {
+            if (await get().upsertComponent(result.bundle.character)) {
+              summary.push(`角色卡「${result.bundle.character.name}」`)
+            } else {
+              hitLimit = true
+              break
+            }
+            if (result.bundle.embeddedWorld) {
+              const companionWorld: ComponentItem = result.bundle.embeddedWorld.origin
+                ? result.bundle.embeddedWorld
+                : {
+                    ...result.bundle.embeddedWorld,
+                    origin: {
+                      providerId: 'embedded-with-character',
+                      providerName: '内嵌世界书',
+                      listingId: result.bundle.character.id,
+                      listingName: result.bundle.character.name,
+                      creator: result.bundle.character.payload.creator || '本地导入',
+                      importedAt: Date.now(),
+                      componentKind: 'world',
+                    },
+                  }
+              if (await get().upsertComponent(companionWorld, { skipQuotaCheck: true })) {
+                summary.push(`提取内嵌世界卡「${result.bundle.embeddedWorld.name}」`)
+              }
+            }
+          } else if (result.kind === 'world') {
+            if (await get().upsertComponent(result.world)) {
+              summary.push(`世界卡「${result.world.name}」(${result.world.payload.entries.length} 条)`)
+            } else {
+              hitLimit = true
+              break
+            }
+          } else if (result.kind === 'rule') {
+            if (await get().upsertComponent(result.rule)) {
+              summary.push(`规则预设「${result.rule.name}」`)
+            } else {
+              hitLimit = true
+              break
+            }
+          } else if (result.kind === 'group') {
+            pendingGroups.push({
+              name: result.name,
+              memberNames: result.memberNames,
+              multiCharMode: result.multiCharMode,
+              groupConfig: result.groupConfig,
+            })
+          } else if (result.kind === 'chat_jsonl') {
+            const chatSessionId = uid('sess')
+            const now = Date.now()
+            const rekeyedMessages = result.messages.map((m) => ({
+              ...m,
+              sessionId: chatSessionId,
+            }))
+            const importedSession: ChatSession = {
+              id: chatSessionId,
+              title: result.title || file.name.replace(/\.jsonl$/i, ''),
+              mounts: [],
+              authorsNote: '',
+              authorsNoteDepth: 4,
+              multiCharMode: 'shuffled_round',
+              groupConfig: { ...DEFAULT_GROUP_CHAT_CONFIG },
+              activeLeafId: result.activeLeafId,
+              createdAt: now,
+              updatedAt: now,
+            }
+            await storage.upsertSession(importedSession)
+            for (const msg of rekeyedMessages) {
+              await storage.upsertMessage(msg)
+            }
+            set((s) => ({
+              sessions: [importedSession, ...s.sessions],
+              activeSessionId: importedSession.id,
+              messagesBySession: { ...s.messagesBySession, [importedSession.id]: rekeyedMessages },
+            }))
+            summary.push(`聊天记录「${importedSession.title}」(${rekeyedMessages.length} 条)`)
+          } else if (result.kind === 'tavern_backup') {
+            for (const c of result.components) await storage.upsertComponent(c)
+            for (const s of result.sessions) await storage.upsertSession(s)
+            for (const m of result.messages) await storage.upsertMessage(m)
+            await get().init()
+            summary.push(
+              `备份恢复：${result.components.length} 个组件，${result.sessions.length} 个对话`
+            )
           }
-        } else if (result.kind === 'world') {
-          await get().upsertComponent(result.world)
-          summary.push(`世界卡「${result.world.name}」(${result.world.payload.entries.length} 条)`)
-        } else if (result.kind === 'rule') {
-          await get().upsertComponent(result.rule)
-          summary.push(`规则预设「${result.rule.name}」`)
-        } else if (result.kind === 'group') {
-          pendingGroups.push({
-            name: result.name,
-            memberNames: result.memberNames,
-            multiCharMode: result.multiCharMode,
-            groupConfig: result.groupConfig,
-          })
-        } else if (result.kind === 'chat_jsonl') {
-          const now = Date.now()
-          const importedSession: ChatSession = {
-            id: newSessionId,
-            title: result.title || file.name.replace(/\.jsonl$/i, ''),
-            mounts: [],
-            authorsNote: '',
-            authorsNoteDepth: 4,
-            multiCharMode: 'shuffled_round',
-            groupConfig: { ...DEFAULT_GROUP_CHAT_CONFIG },
-            activeLeafId: result.activeLeafId,
-            createdAt: now,
-            updatedAt: now,
-          }
-          await storage.upsertSession(importedSession)
-          for (const msg of result.messages) {
-            await storage.upsertMessage(msg)
-          }
-          set((s) => ({
-            sessions: [importedSession, ...s.sessions],
-            activeSessionId: importedSession.id,
-            messagesBySession: { ...s.messagesBySession, [importedSession.id]: result.messages },
-          }))
-          summary.push(`聊天记录「${importedSession.title}」(${result.messages.length} 条)`)
-        } else if (result.kind === 'tavern_backup') {
-          for (const c of result.components) await storage.upsertComponent(c)
-          for (const s of result.sessions) await storage.upsertSession(s)
-          for (const m of result.messages) await storage.upsertMessage(m)
-          await get().init()
-          summary.push(
-            `备份恢复：${result.components.length} 个组件，${result.sessions.length} 个对话`
-          )
         }
+        if (hitLimit) break
       } catch (err) {
         get().showToast(
           `导入 ${file.name} 失败：${err instanceof Error ? err.message : String(err)}`,
@@ -1409,7 +1756,7 @@ async function generateSingleSpeakerReply(
     mode: options.mode,
   })
 
-  if (settings.contextCompression !== 'off') {
+  if (settings.contextCompression !== 'off' && checkProFeature('context_compaction').allowed) {
     const budget = resolveCompactionBudget(
       assembled.maxContextTokens,
       settings.contextCompression
